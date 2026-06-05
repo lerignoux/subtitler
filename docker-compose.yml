@@ -1,0 +1,49 @@
+services:
+  api:
+    container_name: subtitler-api
+    build:
+      context: ./api
+    env_file:
+      - .env
+    environment:
+      - HOST=http://localhost
+    ports:
+      - "8188:80"
+    volumes:
+      - ./api/output:/app/api/output
+    restart: unless-stopped
+    networks:
+      - subtitler
+
+  app:
+    container_name: subtitler-app
+    build:
+      context: ./app
+    depends_on:
+      - api
+    ports:
+      - "9001:80"
+    restart: unless-stopped
+    networks:
+      - subtitler
+
+  nginx:
+    container_name: subtitler-nginx
+    build:
+      context: ./nginx
+    depends_on:
+      - api
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    restart: unless-stopped
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf
+      - ./certificates:/etc/nginx/certs:ro
+    networks:
+      - subtitler
+
+networks:
+  subtitler:
+    driver: bridge

@@ -2,7 +2,10 @@
     <div class="app">
         <header class="app-header">
             <h1>🎬 Subtitler</h1>
-            <p>Upload a video, generate subtitles — in your browser and on the server</p>
+            <p>
+                Upload a video, generate subtitles — in your browser and on the
+                server
+            </p>
         </header>
 
         <main class="app-main">
@@ -27,7 +30,11 @@
                         :disabled="isSubmitting || isProcessing"
                         @click="onSubmit"
                     >
-                        {{ isSubmitting || isProcessing ? '⏳ Processing...' : '🚀 Start Transcription' }}
+                        {{
+                            isSubmitting || isProcessing
+                                ? "⏳ Processing..."
+                                : "🚀 Start Transcription"
+                        }}
                     </button>
                 </section>
 
@@ -53,10 +60,17 @@
                     />
 
                     <!-- FFmpeg in-browser burn section -->
-                    <section v-if="currentTaskFileUrl && currentTaskFileUrl.endsWith('.srt')" class="burn-section">
+                    <section
+                        v-if="
+                            currentTaskFileUrl &&
+                            currentTaskFileUrl.endsWith('.srt')
+                        "
+                        class="burn-section"
+                    >
                         <h3>🔥 Burn in Browser</h3>
                         <p class="burn-hint">
-                            Download the SRT and burn it directly into the video using your browser.
+                            Download the SRT and burn it directly into the video
+                            using your browser.
                         </p>
                         <SubtitleEditor
                             :srt-content="srtContent"
@@ -69,9 +83,15 @@
                             :disabled="!ffmpegLoaded"
                             @click="loadAndBurn"
                         >
-                            {{ ffmpegLoaded ? 'Burn Subtitles' : 'Loading FFmpeg...' }}
+                            {{
+                                ffmpegLoaded
+                                    ? "Burn Subtitles"
+                                    : "Loading FFmpeg..."
+                            }}
                         </button>
-                        <div v-if="ffmpegStatus" class="ffmpeg-status">{{ ffmpegStatus }}</div>
+                        <div v-if="ffmpegStatus" class="ffmpeg-status">
+                            {{ ffmpegStatus }}
+                        </div>
                     </section>
                 </aside>
             </div>
@@ -84,17 +104,22 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue';
-import type { SubtitleFormat, TaskStatus, TaskResponse, StoredTask } from './types';
-import { useApi } from './composables/useApi';
-import { useTasks } from './composables/useTasks';
-import { useFFmpeg } from './composables/useFFmpeg';
-import { useWebSocket } from './composables/useWebSocket';
-import VideoUploader from './components/VideoUploader.vue';
-import SubtitleOptions from './components/SubtitleOptions.vue';
-import TaskStatus from './components/TaskStatus.vue';
-import TaskResumePanel from './components/TaskResumePanel.vue';
-import SubtitleEditor from './components/SubtitleEditor.vue';
+import { ref, computed, onMounted, watch } from "vue";
+import type {
+    SubtitleFormat,
+    RequestStatus,
+    TaskResponse,
+    StoredTask,
+} from "./types";
+import { useApi } from "./composables/useApi";
+import { useTasks } from "./composables/useTasks";
+import { useFFmpeg } from "./composables/useFFmpeg";
+import { useWebSocket } from "./composables/useWebSocket";
+import VideoUploader from "./components/VideoUploader.vue";
+import SubtitleOptions from "./components/SubtitleOptions.vue";
+import TaskStatus from "./components/TaskStatus.vue";
+import TaskResumePanel from "./components/TaskResumePanel.vue";
+import SubtitleEditor from "./components/SubtitleEditor.vue";
 
 const api = useApi();
 const {
@@ -117,18 +142,18 @@ const {
 
 // State
 const selectedFile = ref<File | null>(null);
-const language = ref('auto');
-const format = ref<SubtitleFormat>('srt');
+const language = ref("auto");
+const format = ref<SubtitleFormat>("srt");
 const isSubmitting = ref(false);
 const isProcessing = ref(false);
 const currentTaskId = ref<string | null>(null);
-const currentTaskStatus = ref<TaskStatus | null>(null);
-const currentTaskMessage = ref('');
+const currentTaskStatus = ref<RequestStatus | null>(null);
+const currentTaskMessage = ref("");
 const currentTaskProgress = ref(0);
 const currentTaskFileUrl = ref<string | null>(null);
 const srtContent = ref<string | null>(null);
 const ffmpegLoaded = ref(false);
-const uploadError = ref('');
+const uploadError = ref("");
 
 // WebSocket connection for the current task
 let wsDisconnect: (() => void) | null = null;
@@ -180,7 +205,7 @@ async function submitUpload() {
     if (!selectedFile.value) return;
 
     isSubmitting.value = true;
-    uploadError.value = '';
+    uploadError.value = "";
 
     try {
         const response = await api.uploadVideo(
@@ -198,8 +223,8 @@ async function submitUpload() {
             language: language.value,
             format: format.value,
             submittedAt: Date.now(),
-            status: 'processing',
-            lastStatus: 'Transcription started',
+            status: "processing",
+            lastStatus: "Transcription started",
             fileUrl: null,
         });
 
@@ -230,7 +255,7 @@ function connectToTask(taskId: string) {
             console.log(`WebSocket closed for task ${taskId}`);
         },
         onError: (error: Event) => {
-            console.error('WebSocket error:', error);
+            console.error("WebSocket error:", error);
         },
     });
 }
@@ -253,7 +278,7 @@ function onTaskStatusUpdate(data: TaskResponse) {
 function onRetry() {
     currentTaskId.value = null;
     currentTaskStatus.value = null;
-    currentTaskMessage.value = '';
+    currentTaskMessage.value = "";
     currentTaskProgress.value = 0;
     currentTaskFileUrl.value = null;
     if (wsDisconnect) {
@@ -276,7 +301,7 @@ function onRemoveTask(taskId: string) {
     if (currentTaskId.value === taskId) {
         currentTaskId.value = null;
         currentTaskStatus.value = null;
-        currentTaskMessage.value = '';
+        currentTaskMessage.value = "";
         currentTaskProgress.value = 0;
         currentTaskFileUrl.value = null;
         if (wsDisconnect) {
@@ -288,9 +313,10 @@ function onRemoveTask(taskId: string) {
 
 async function onDownloadSRT() {
     if (currentTaskFileUrl.value) {
-        const link = document.createElement('a');
+        const link = document.createElement("a");
         link.href = currentTaskFileUrl.value;
-        link.download = currentTaskFileUrl.value.split('/').pop() || 'subtitles.srt';
+        link.download =
+            currentTaskFileUrl.value.split("/").pop() || "subtitles.srt";
         link.click();
     }
 }
@@ -305,12 +331,14 @@ async function loadAndBurn() {
         srtContent.value = text;
 
         // Create SRT file blob
-        const srtBlob = new Blob([text], { type: 'text/plain' });
-        const srtFile = new File([srtBlob], 'subtitle.srt', { type: 'text/plain' });
+        const srtBlob = new Blob([text], { type: "text/plain" });
+        const srtFile = new File([srtBlob], "subtitle.srt", {
+            type: "text/plain",
+        });
 
         await burnSubtitles(selectedFile.value, srtFile);
     } catch (error: unknown) {
-        console.error('FFmpeg burn failed:', error);
+        console.error("FFmpeg burn failed:", error);
         uploadError.value = (error as Error).message;
     }
 }
@@ -326,7 +354,13 @@ async function loadAndBurn() {
 
 body {
     margin: 0;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family:
+        "Inter",
+        -apple-system,
+        BlinkMacSystemFont,
+        "Segoe UI",
+        Roboto,
+        sans-serif;
     background: #f3f4f6;
     color: #111827;
     line-height: 1.5;

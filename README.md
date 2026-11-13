@@ -1,105 +1,78 @@
 # 🎬 Subtitler
 
-A self-hosted, browser-first tool that lets you upload a video, generate subtitles via speech-to-text, and choose how those subtitles are applied — as a standalone `.srt` file, embedded subtitle tracks, or burned into the video.
-
-## Architecture
+Local video/audio → subtitles. Upload to your own server for speech-to-text,
+then do the video work **in the browser** with FFmpeg.wasm.
 
 ```
-┌──────────────┐     ┌─────────────────────┐
-│   Browser    │────▶│   Nginx Proxy       │
-│  (Vue 3 +    │     │   :80, :443         │
-│   FFmpeg.wasm)│    │                     │
-│              │────▶│   API (FastAPI)     │
-└──────────────┘     │   :8088 (direct)    │
-                     │                     │
-                     │  Whisper + FFmpeg   │
-                     └─────────────────────┘
+┌──────────────────────────┐        ┌────────────────────────┐
+│ Browser                  │  audio │ FastAPI + faster-whisper│
+│  FFmpeg.wasm             │ ─────▶ │  STT (Whisper, GPU ok)  │
+│   · add subtitle track   │ ◀───── │  → SRT / VTT / JSON     │
+│   · burn into video      │  srt   │  → translation (NLLB)   │
+└──────────────────────────┘        └────────────────────────┘
+        video is never re-encoded on the server
 ```
 
-## Quick Start
+## What you get
 
-### Prerequisites
-- Docker & Docker Compose
-- (Optional) NVIDIA GPU for faster Whisper transcription
+| Output | Where | How |
+|---|---|---|
+| `.srt` / `.vtt` / `.json` | server | download link |
+| subtitle track inside `.mkv` / `.mp4` | browser | `-c copy` mux, no re-encode |
+| burned-in captions | browser | libass `subtitles` filter + libx264 |
 
-### 1. Clone & Configure
+Languages: audio `auto / fr / zh / en / ja / es`, subtitles in `fr / zh / en`
+(English targets use Whisper's own translation, fr/zh go through NLLB-200).
+
+## Run with Docker
 
 ```bash
-cd subtitler
-cp .env.tpl .env
+docker compose up --build -d      # web UI on http://localhost:8765
 ```
 
-### 2. Run with Docker Compose
+- `docker-compose.override.yml` is local (gitignored): copy `docker-compose.override.yml.tpl`
+  for the build proxy, the NVIDIA GPU block and the host model cache.
+
+- `./models` holds the Whisper weights so they survive rebuilds.
+- GPU: see `docker-compose.override.yml` (not committed) for the NVIDIA block.
+- The image vendors `@ffmpeg/core` (~31MB) at build time; `tools/fetch_wasm.sh`
+  does the download when it is not already on disk.
+
+## Run without Docker
 
 ```bash
-docker compose up --build -d
+./install.sh                # ffmpeg + fonts + venv + deps + ffmpeg.wasm
+source .venv/bin/activate
+subtitler serve --port 8765
 ```
 
-Services:
-| Service | URL |
-|---------|-----|
-| Frontend | http://localhost:9001 |
-| API (direct) | http://localhost:8188 |
-| Nginx (proxy) | http://localhost:80 |
-
-### 3. Use the App
-
-1. Open http://localhost:9001
-2. Drag & drop a video or click to browse
-3. Select language and output format (SRT / Embed / Burn)
-4. Click "Start Transcription"
-5. Watch progress in real-time via WebSocket
-6. Download your subtitles or processed video
-
-### GPU Support
-
-To enable NVIDIA GPU for Whisper transcription, add to `docker-compose.yml`:
-
-```yaml
-services:
-  api:
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              capabilities: [gpu]
-```
-
-## Development
-
-### Backend (API)
+## CLI
 
 ```bash
-cd api
-uv pip install -r requirements.txt
-uvicorn main:app --host 0.0.0.0 --port 8080 --reload
+subtitler info                                  # device, models, languages
+subtitler video.mp4 -s en -f srt,vtt            # subtitles next to the file
+subtitler video.mkv --burn -s zh                # burn server-side (needs CJK font)
+subtitler *.mkv -m large-v3-turbo --json
 ```
 
-### Frontend (App)
+## Tests
 
 ```bash
-cd app
-npm install
-npm run dev
+pip install -r requirements-dev.txt   # pytest + httpx
+./tests/run.sh          # pytest + node --test (unit + ffmpeg.wasm integration)
+./tests/smoke.sh        # docker build + endpoint checks
+SMOKE_TRANSCRIBE=1 ./tests/smoke.sh   # + a real transcription end to end
 ```
 
-## API Endpoints
+The wasm test is the important one: it burns a caption in ffmpeg.wasm and
+measures the pixels, because the wasm core has **no fontconfig** — without
+`fontsdir=/fonts` plus a font file written into the wasm filesystem it silently
+re-encodes the video with no text at all.
 
-| Method | Path | Description |
-|--------|------|-------------|
-| `POST` | `/upload` | Upload video for transcription |
-| `GET` | `/tasks` | List all active tasks |
-| `GET` | `/tasks/{id}` | Get task status |
-| `GET` | `/languages` | List supported languages |
-| `WS` | `/ws/{id}` | WebSocket for real-time progress |
-| `GET` | `/output/{id}/{file}` | Download generated file |
-| `DELETE` | `/tasks/{id}` | Delete a task |
+## Limits
 
-## Supported Languages
-
-English, French, Spanish, Chinese, German, Italian, Portuguese, Japanese, Korean, Russian, Arabic, Hindi
-
-## License
-
-MIT
+- Browser processing keeps input and output in wasm memory: stay well under a
+  few GB per file, and expect a single-threaded libx264 encode.
+- Burning CJK captions downloads a CJK font (~20MB) once per session.
+- Embedded tracks: `.mkv` (srt) and `.mp4/.mov` (mov_text). WebM tracks are not
+  supported by the wasm core.

@@ -1,0 +1,94 @@
+"""Models, languages and defaults."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+# STT models (faster-whisper / CTranslate2 names)
+MODELS = {
+    "large-v3": "best multilingual accuracy (default, needs ~5GB VRAM in fp16)",
+    "large-v3-turbo": "~6x faster, slightly less accurate, ~3GB VRAM",
+    "medium": "CPU-friendly fallback",
+    "small": "fast, low quality",
+}
+DEFAULT_MODEL = "large-v3"
+
+# Audio languages we care about (whisper supports ~100, we expose these + auto)
+AUDIO_LANGS = ["auto", "fr", "zh", "en", "ja", "es"]
+
+# Subtitle output languages
+SUB_LANGS = ["fr", "zh", "en"]
+
+# NLLB locale codes for translation
+NLLB_LANG = {
+    "en": "eng_Latn",
+    "fr": "fra_Latn",
+    "zh": "zhs_Hans",
+    "ja": "jpn_Jpan",
+    "es": "spa_Latn",
+}
+
+TRANSLATION_MODEL = "facebook/nllb-200-distilled-600M"
+
+# ffmpeg subtitles filter style (libass ForceStyle)
+BURN_STYLE = (
+    "FontName=DejaVu Sans"
+    ",FontSize=18"
+    ",PrimaryColour=&H00FFFFFF&"
+    ",OutlineColour=&H80000000&"
+    ",BorderStyle=1"
+    ",Outline=1"
+    ",Shadow=0"
+    ",Alignment=2"
+    ",MarginV=20"
+)
+
+MAX_CHARS_PER_LINE = 42
+
+# Fonts the browser can load into ffmpeg.wasm (it has no fontconfig, so the
+# font file must be written in the wasm FS and passed with fontsdir=).
+FONT_CANDIDATES = {
+    "latin": [
+        ("DejaVu Sans", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        ("Liberation Sans", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
+    ],
+    "cjk": [
+        ("Noto Sans CJK SC", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
+        ("WenQuanYi Zen Hei", "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"),
+        ("AR PL UMing CN", "/usr/share/fonts/truetype/arphic/uming.ttc"),
+    ],
+}
+
+CJK_LANGS = {"zh", "ja"}
+
+
+def font_for(lang: str) -> dict | None:
+    """First installed font able to render `lang` -> {family, path, size}."""
+    for family, path in FONT_CANDIDATES["cjk" if lang in CJK_LANGS else "latin"]:
+        p = Path(path)
+        if p.exists():
+            return {"family": family, "path": str(p), "size": p.stat().st_size}
+    return None
+
+
+def detect_device() -> tuple[str, str]:
+    """Return (device, compute_type) for faster-whisper."""
+    try:
+        import ctranslate2
+
+        if ctranslate2.get_cuda_device_count() > 0:
+            return "cuda", "float16"
+    except Exception:
+        pass
+    if shutil.which("nvidia-smi"):
+        try:
+            out = subprocess.run(
+                ["nvidia-smi", "-L"], capture_output=True, text=True, timeout=10
+            )
+            if "GPU" in out.stdout:
+                return "cuda", "float16"
+        except Exception:
+            pass
+    return "cpu", "int8"

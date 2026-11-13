@@ -1,47 +1,12 @@
 services:
-  api:
-    container_name: subtitler-api
-    build:
-      context: ./api
-    environment:
-      - HOST=http://0.0.0.0
-    ports:
-      - "8081:80"
-    volumes:
-      - ./api/output:/app/api/output
-    restart: unless-stopped
-    networks:
-      - subtitler
-
-  app:
-    container_name: subtitler-app
-    build:
-      context: ./app
-    depends_on:
-      - api
-    ports:
-      - "9001:80"
-    restart: unless-stopped
-    networks:
-      - subtitler
-
-  nginx:
-    container_name: subtitler-nginx
-    build:
-      context: ./nginx
-    depends_on:
-      - api
-      - app
-    ports:
-      - "8080:80"
-      - "8443:443"
-    restart: unless-stopped
-    volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf
-      - ./certificates:/etc/nginx/certs:ro
-    networks:
-      - subtitler
-
-networks:
   subtitler:
-    driver: bridge
+    container_name: subtitler
+    build:
+      context: .
+    image: lerignoux/subtitler
+    ports:
+      - "8765:80"
+    volumes:
+      - ./models:/app/models
+      - ./jobs:/app/jobs
+    restart: unless-stopped

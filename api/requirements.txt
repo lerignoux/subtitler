@@ -1,9 +1,0 @@
-aiofiles~=24.1
-fastapi~=0.115
-uvicorn[standard]~=0.30
-openai-whisper==20250625
-whisper-timestamped~=1.15
-torch~=2.5
-numpy~=1.22
-python-multipart~=0.0
-pydantic~=2.7

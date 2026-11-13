@@ -1,6 +1,9 @@
 # Dependencies
 node_modules/
 **/node_modules/
+.venv/
+__pycache__/
+*.pyc
 
 # Build output
 dist/
@@ -10,6 +13,7 @@ dist/
 .env
 .env.local
 .env.*.local
+docker-compose.override.yml
 
 # IDE
 .vscode/
@@ -24,6 +28,11 @@ Thumbs.db
 # API output (generated files)
 api/output/*
 !api/output/.gitkeep
+
+# Generated / vendored
+jobs/
+models/
+web/vendor/
 
 # Logs
 *.log

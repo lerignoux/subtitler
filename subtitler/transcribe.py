@@ -1,0 +1,77 @@
+"""Local STT with faster-whisper (CTranslate2)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from .config import DEFAULT_MODEL, detect_device
+
+_MODEL_CACHE: dict[tuple[str, str, str], object] = {}
+
+
+@dataclass
+class Segment:
+    start: float
+    end: float
+    text: str
+
+
+@dataclass
+class Transcript:
+    language: str
+    language_probability: float
+    duration: float
+    segments: list[Segment]
+    model: str
+    device: str
+
+
+def load_model(model_size: str = DEFAULT_MODEL, device: str | None = None,
+               compute_type: str | None = None):
+    from faster_whisper import WhisperModel
+
+    dev, ct = detect_device()
+    device = device or dev
+    compute_type = compute_type or ct
+    key = (model_size, device, compute_type)
+    if key not in _MODEL_CACHE:
+        _MODEL_CACHE[key] = WhisperModel(model_size, device=device, compute_type=compute_type)
+    return _MODEL_CACHE[key], device, compute_type
+
+
+def transcribe(audio: Path, model_size: str = DEFAULT_MODEL, language: str = "auto",
+               task: str = "transcribe", device: str | None = None,
+               compute_type: str | None = None, beam_size: int = 5, vad: bool = True,
+               progress=None) -> Transcript:
+    """Run STT on a wav file.
+
+    `language`: ISO code or 'auto'. `task`: 'transcribe' or 'translate' (whisper
+    translate always outputs English).
+    """
+    model, device, compute_type = load_model(model_size, device, compute_type)
+
+    kwargs = dict(
+        language=None if language in (None, "auto") else language,
+        task=task,
+        beam_size=beam_size,
+        vad_filter=vad,
+        vad_parameters=dict(min_silence_duration_ms=500),
+    )
+
+    segments_iter, info = model.transcribe(str(audio), **kwargs)
+
+    segments: list[Segment] = []
+    for s in segments_iter:
+        segments.append(Segment(round(s.start, 3), round(s.end, 3), s.text.strip()))
+        if progress:
+            progress(s.end, info.duration or 0)
+
+    return Transcript(
+        language=info.language,
+        language_probability=round(info.language_probability, 3),
+        duration=round(info.duration or 0, 3),
+        segments=segments,
+        model=model_size,
+        device=f"{device}/{compute_type}",
+    )

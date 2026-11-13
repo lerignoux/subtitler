@@ -1,0 +1,108 @@
+import pytest
+from fastapi.testclient import TestClient
+
+import subtitler.api as api
+from subtitler.pipeline import Result
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    """API with the STT pipeline replaced by a stub that only writes an SRT."""
+    monkeypatch.setattr(api, "JOBS_DIR", tmp_path / "jobs")
+    monkeypatch.setattr(api, "JOBS", {})
+
+    def fake_run(src, out_dir=None, **kwargs):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        srt = out_dir / f"{src.stem}.srt"
+        srt.write_text("1\n00:00:00,500 --> 00:00:02,000\nBonjour le monde\n", encoding="utf-8")
+        return Result(
+            source=src, out_dir=out_dir, language="fr", language_probability=0.9,
+            subtitle_language="fr", duration=2.0, model=kwargs.get("model", "small"),
+            device="cpu/int8", files={"srt": srt}, elapsed=1.25,
+        )
+
+    monkeypatch.setattr(api, "run", fake_run)
+    with TestClient(api.app) as test_client:
+        yield test_client
+
+
+def upload(client, name="movie.mkv", **data):
+    form = {"model": "small", "language": "fr", "formats": "srt,vtt"} | data
+    return client.post("/api/transcribe",
+                       files={"file": (name, b"fake-video-bytes", "video/x-matroska")},
+                       data=form)
+
+
+def test_health_reports_device_models_and_wasm(client):
+    body = client.get("/api/health").json()
+    assert body["ok"] is True
+    assert body["device"].startswith(("cpu/", "cuda/"))
+    assert "large-v3" in body["models"]
+    assert "zh" in body["subtitle_languages"]
+    assert isinstance(body["wasm"], bool)
+
+
+def test_transcribe_returns_job_id_immediately(client):
+    assert upload(client).json()["job_id"]
+
+
+def test_job_completes_and_files_download(client):
+    job_id = upload(client, formats="srt").json()["job_id"]
+    job = client.get(f"/api/jobs/{job_id}").json()
+    assert job["status"] == "done"
+    assert job["progress"] == 100.0
+    assert job["result"]["subtitle_language"] == "fr"
+    assert "Bonjour le monde" in client.get(job["download"]["srt"]).text
+
+
+def test_upload_is_kept_in_the_job_directory(client):
+    job_id = upload(client, name="movie.mkv").json()["job_id"]
+    assert (api.JOBS_DIR / job_id / "movie.mkv").exists()
+
+
+def test_only_requested_formats_are_offered(client):
+    job = client.get(f"/api/jobs/{upload(client, formats='srt').json()['job_id']}").json()
+    assert list(job["download"]) == ["srt"]
+
+
+def test_failed_job_reports_the_error(client, monkeypatch):
+    def boom(src, out_dir=None, **kwargs):
+        raise ValueError("whisper exploded")
+
+    monkeypatch.setattr(api, "run", boom)
+    job = client.get(f"/api/jobs/{upload(client).json()['job_id']}").json()
+    assert job["status"] == "error"
+    assert "whisper exploded" in job["message"]
+    assert client.get(f"/api/jobs/{job['job_id']}/file/srt").status_code == 404
+
+
+def test_unknown_job_is_404(client):
+    assert client.get("/api/jobs/doesnotexist").status_code == 404
+    assert client.get("/api/jobs/doesnotexist/file/srt").status_code == 404
+
+
+def test_unknown_format_is_404(client):
+    job_id = upload(client, formats="srt").json()["job_id"]
+    assert client.get(f"/api/jobs/{job_id}/file/vtt").status_code == 404
+
+
+def test_font_endpoint_serves_the_font(client, tmp_path, monkeypatch):
+    font = tmp_path / "DejaVuSans.ttf"
+    font.write_bytes(b"fakefont")
+    monkeypatch.setattr(api, "font_for",
+                        lambda lang: {"family": "DejaVu Sans", "path": str(font), "size": 8})
+    res = client.get("/api/font?lang=fr")
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("font/")
+    assert res.content == b"fakefont"
+
+
+def test_font_endpoint_404_when_no_font_installed(client, monkeypatch):
+    monkeypatch.setattr(api, "font_for", lambda lang: None)
+    assert client.get("/api/font?lang=zh").status_code == 404
+
+
+def test_web_ui_is_served(client):
+    assert "subtitler" in client.get("/").text
+    for path in ("/app.js", "/style.css", "/ffmpeg-ops.js", "/ffmpeg-client.js"):
+        assert client.get(path).status_code == 200

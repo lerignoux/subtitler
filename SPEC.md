@@ -1,5 +1,9 @@
 # Subtitler — SPEC
 
+> **Superseded.** This document describes the original three-container Vue 3 + `api/` design,
+> which has been replaced by the single-container `subtitler/` package + `web/` UI described in
+> [README.md](README.md). Kept for reference; do not implement from it.
+
 > **Goal:** A self-hosted, browser-first tool that lets users upload a video, generate subtitles via speech-to-text, and choose how those subtitles are applied — as a standalone `.srt` file, as embedded subtitle tracks, or burned into the video.
 
 ---

@@ -1,0 +1,17 @@
+.git
+.venv
+venv
+__pycache__
+**/__pycache__
+*.pyc
+jobs
+models
+input
+output
+*.wav
+*.srt
+*.vtt
+*.mkv
+.subtitler-cache
+.env
+docker-compose.override.yml

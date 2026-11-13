@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>subtitler</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <h1>subtitler</h1>
+  <p class="sub">Local subtitles with Whisper — <span id="device">…</span></p>
+
+  <form id="form">
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept="video/*,audio/*,.mkv,.ts" required>
+      <span>drop a video/audio file, or click to choose</span>
+      <b id="filename">no file</b>
+    </label>
+
+    <div class="row">
+      <label>model
+        <select id="model"></select>
+      </label>
+      <label>spoken language
+        <select id="language">
+          <option value="auto">auto-detect</option>
+          <option value="fr">French</option>
+          <option value="zh">Chinese</option>
+          <option value="en">English</option>
+          <option value="ja">Japanese</option>
+          <option value="es">Spanish</option>
+        </select>
+      </label>
+      <label>subtitles in
+        <select id="sub_lang">
+          <option value="">same as audio</option>
+          <option value="fr">French</option>
+          <option value="zh">Chinese</option>
+          <option value="en">English</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="row">
+      <fieldset>
+        <legend>subtitle files (server)</legend>
+        <label><input type="checkbox" data-fmt="srt" checked> SRT</label>
+        <label><input type="checkbox" data-fmt="vtt"> VTT</label>
+        <label><input type="checkbox" data-fmt="json"> JSON</label>
+      </fieldset>
+      <fieldset>
+        <legend>video output (in your browser)</legend>
+        <label><input type="checkbox" id="embed"> add subtitle track</label>
+        <label><input type="checkbox" id="burn"> burn into video</label>
+      </fieldset>
+    </div>
+
+    <button type="submit" id="go">Transcribe</button>
+    <progress id="bar" max="100" value="0" hidden></progress>
+  </form>
+
+  <section id="result" hidden>
+    <h2>Result</h2>
+    <pre id="meta"></pre>
+    <div id="downloads"></div>
+    <h3>preview</h3>
+    <pre id="preview"></pre>
+  </section>
+
+  <section id="browser" hidden>
+    <h2>Browser processing</h2>
+    <p id="browser-status"></p>
+    <progress id="browser-bar" max="100" value="0"></progress>
+    <div id="browser-outputs"></div>
+  </section>
+
+  <section id="error" hidden></section>
+</main>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

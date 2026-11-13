@@ -1,0 +1,131 @@
+"""FastAPI app: JSON API + static web UI.
+
+The server only does STT + subtitle files. Video output (burn-in, subtitle
+track muxing) happens in the browser with ffmpeg.wasm, see web/ffmpeg-client.js.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import time
+import uuid
+from pathlib import Path
+
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from .config import AUDIO_LANGS, DEFAULT_MODEL, MODELS, SUB_LANGS, detect_device, font_for
+from .pipeline import run
+
+ROOT = Path(__file__).resolve().parent.parent
+WEB = ROOT / "web"
+WASM_CORE = WEB / "vendor/ffmpeg/core/dist/esm/ffmpeg-core.wasm"
+
+app = FastAPI(title="subtitler", version="0.1.0")
+
+JOBS: dict[str, dict] = {}
+JOBS_DIR = Path(os.environ.get("SUBTITLER_JOBS_DIR", ROOT / "jobs"))
+
+
+@app.get("/api/health")
+def health():
+    dev, ct = detect_device()
+    return {"ok": True, "device": f"{dev}/{ct}", "models": list(MODELS),
+            "default_model": DEFAULT_MODEL, "audio_languages": AUDIO_LANGS,
+            "subtitle_languages": SUB_LANGS,
+            "wasm": WASM_CORE.exists(),
+            "fonts": {lang: (font_for(lang) or {}).get("family") for lang in SUB_LANGS}}
+
+
+@app.post("/api/transcribe")
+def transcribe_endpoint(
+    background: BackgroundTasks,
+    file: UploadFile = File(...),
+    model: str = Form(DEFAULT_MODEL),
+    language: str = Form("auto"),
+    sub_lang: str = Form(""),
+    formats: str = Form("srt,vtt,json"),
+):
+    job_id = uuid.uuid4().hex[:12]
+    job_dir = JOBS_DIR / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    src = job_dir / Path(file.filename or "input").name
+    with src.open("wb") as f:
+        shutil.copyfileobj(file.file, f)
+
+    JOBS[job_id] = {"status": "queued", "progress": 0.0, "message": "queued",
+                    "source": src.name, "started": time.time()}
+    background.add_task(
+        _execute, job_id, src, model, language or "auto", sub_lang or None,
+        [x.strip() for x in formats.split(",") if x.strip()],
+    )
+    return {"job_id": job_id}
+
+
+def _execute(job_id: str, src: Path, model: str, language: str,
+             sub_lang: str | None, formats: list[str]) -> None:
+    job = JOBS[job_id]
+    job["status"] = "running"
+    try:
+        res = run(src, out_dir=src.parent, model=model, audio_lang=language,
+                  sub_lang=sub_lang, formats=formats,
+                  progress=_progress_cb(job_id))
+    except Exception as e:
+        job.update(status="error", message=str(e))
+        return
+    job.update(status="done", progress=100.0, message="done", result=res.as_dict())
+
+
+def _progress_cb(job_id: str):
+    def progress(done: float, total: float) -> None:
+        if total > 0:
+            JOBS[job_id]["progress"] = round(min(99.0, 100.0 * done / total), 1)
+    return progress
+
+
+@app.get("/api/jobs/{job_id}")
+def job(job_id: str):
+    entry = JOBS.get(job_id)
+    if not entry:
+        raise HTTPException(404, "unknown job")
+    out = {k: entry[k] for k in ("status", "progress", "message", "source")}
+    out["job_id"] = job_id
+    if entry.get("result"):
+        out["result"] = entry["result"]
+        out["download"] = {
+            fmt: f"/api/jobs/{job_id}/file/{fmt}"
+            for fmt in ("srt", "vtt", "json") if fmt in entry["result"]["files"]
+        }
+    return out
+
+
+@app.get("/api/jobs/{job_id}/file/{kind}")
+def job_file(job_id: str, kind: str):
+    entry = JOBS.get(job_id)
+    path = ((entry or {}).get("result") or {}).get("files", {}).get(kind)
+    if not path or not Path(path).exists():
+        raise HTTPException(404, f"no {kind} file for job {job_id}")
+    return FileResponse(path, filename=Path(path).name)
+
+
+@app.get("/api/font")
+def font(lang: str = "en"):
+    """Font file the browser must load into ffmpeg.wasm to burn `lang`."""
+    found = font_for(lang)
+    if not found:
+        raise HTTPException(404, f"no font installed for {lang}")
+    return FileResponse(found["path"], media_type="font/ttf", filename=Path(found["path"]).name)
+
+
+app.mount("/", StaticFiles(directory=WEB, html=True), name="web")
+
+
+def run_server(host: str = "127.0.0.1", port: int = 8765, jobs_dir: str = "jobs") -> None:
+    import uvicorn
+
+    global JOBS_DIR
+    JOBS_DIR = Path(jobs_dir).resolve()
+    JOBS_DIR.mkdir(parents=True, exist_ok=True)
+    uvicorn.run(app, host=host, port=port)

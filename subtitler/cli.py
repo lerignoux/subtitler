@@ -1,0 +1,130 @@
+"""subtitler CLI."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from .config import AUDIO_LANGS, DEFAULT_MODEL, MODELS, SUB_LANGS, detect_device
+
+SUBCOMMANDS = {"serve", "info"}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="subtitler",
+        description="Local video/audio -> subtitles (SRT/VTT/JSON) or burned-in captions.",
+    )
+    p.add_argument("inputs", nargs="*", help="video or audio files")
+    p.add_argument("-o", "--out", default=None, help="output dir (default: next to input)")
+    p.add_argument("-m", "--model", default=DEFAULT_MODEL, choices=sorted(MODELS),
+                   help=f"whisper model (default {DEFAULT_MODEL})")
+    p.add_argument("-l", "--language", default="auto", choices=AUDIO_LANGS,
+                   help="spoken language (default auto-detect)")
+    p.add_argument("-s", "--sub-lang", default=None, choices=SUB_LANGS,
+                   help="subtitle language (default: same as audio)")
+    p.add_argument("-f", "--format", default="srt",
+                   help="comma separated: srt,vtt,json (default srt)")
+    p.add_argument("--burn", action="store_true", help="burn subtitles into the video")
+    p.add_argument("--device", default=None, choices=["cuda", "cpu"])
+    p.add_argument("--compute-type", default=None,
+                   choices=["float16", "bfloat16", "int8", "int8_float16", "float32"])
+    p.add_argument("--beam-size", type=int, default=5)
+    p.add_argument("--no-vad", action="store_true", help="disable voice activity detection")
+    p.add_argument("--keep-audio", action="store_true", help="keep the extracted wav")
+    p.add_argument("--json", action="store_true", help="print the result as JSON")
+    return p
+
+
+def serve_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="subtitler serve", description="run the web app + API")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--jobs-dir", default="jobs")
+    return p
+
+
+def _progress(done: float, total: float) -> None:
+    if total <= 0:
+        return
+    pct = min(100.0, 100.0 * done / total)
+    bar = "#" * int(pct // 3)
+    sys.stdout.write(f"\r  [{bar:<33}] {pct:5.1f}%  ")
+    sys.stdout.flush()
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+
+    if argv and argv[0] == "serve":
+        args = serve_parser().parse_args(argv[1:])
+        from .api import run_server
+
+        run_server(args.host, args.port, args.jobs_dir)
+        return 0
+
+    if argv and argv[0] == "info":
+        dev, ct = detect_device()
+        print(f"device: {dev}/{ct}")
+        print("models:")
+        for name, note in MODELS.items():
+            print(f"  {name:<16} {note}")
+        print(f"audio languages: {', '.join(AUDIO_LANGS)}")
+        print(f"subtitle languages: {', '.join(SUB_LANGS)}")
+        return 0
+
+    args = build_parser().parse_args(argv)
+    if not args.inputs:
+        build_parser().print_help()
+        return 1
+
+    formats = [f.strip() for f in args.format.split(",") if f.strip()]
+    inputs = [Path(p) for p in args.inputs]
+    missing = [p for p in inputs if not p.exists()]
+    if missing:
+        print(f"not found: {', '.join(map(str, missing))}", file=sys.stderr)
+        return 1
+
+    from .pipeline import run
+
+    results = []
+    for i, src in enumerate(inputs):
+        if not args.json:
+            print(f"[{i + 1}/{len(inputs)}] {src.name}")
+        try:
+            res = run(
+                src, out_dir=args.out, model=args.model, audio_lang=args.language,
+                sub_lang=args.sub_lang, formats=formats, burn_in=args.burn,
+                device=args.device, compute_type=args.compute_type,
+                beam_size=args.beam_size, vad=not args.no_vad,
+                keep_audio=args.keep_audio,
+                progress=None if args.json else _progress,
+            )
+        except Exception as e:
+            if not args.json:
+                print(f"\n  ERROR: {e}", file=sys.stderr)
+            results.append({"source": str(src), "error": str(e)})
+            continue
+
+        if not args.json:
+            print()
+            print(f"  audio: {res.language} ({res.language_probability:.0%})"
+                  f"  subtitles: {res.subtitle_language}"
+                  f"  {res.duration:.1f}s in {res.elapsed:.1f}s on {res.device}")
+            for fmt, path in res.files.items():
+                print(f"  {fmt:<5} -> {path}")
+            if res.burned:
+                print(f"  burned-> {res.burned}")
+        results.append(res.as_dict())
+
+    if args.json:
+        import json
+
+        print(json.dumps(results if len(results) > 1 else results[0], ensure_ascii=False, indent=2))
+
+    return 0 if all("error" not in r for r in results) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

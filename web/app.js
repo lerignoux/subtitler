@@ -50,13 +50,23 @@ $('#form').addEventListener('submit', async (e) => {
   $('#bar').value = 0;
 
   try {
+    const maxUpload = health?.max_upload || LOCAL_EXTRACT_LIMIT;
     let upload = file;
-    if (extractLocally(file.size, $('#local_audio').checked)) {
+    if (extractLocally(file.size, health?.wasm)) {
       $('#jobstatus').textContent = 'extracting audio in your browser (ffmpeg.wasm)…';
-      const audio = await extractAudio(file, { onProgress: (p) => $('#bar').value = Math.round(p * 100) });
-      upload = new File([audio], `${file.name.replace(/\.[^.]+$/, '')}.opus`, { type: 'audio/ogg' });
-      $('#jobstatus').textContent = `audio extracted: ${(upload.size / 1e6).toFixed(1)} MB`;
-    } else if (file.size > (health?.max_upload || LOCAL_EXTRACT_LIMIT)) {
+      try {
+        const audio = await extractAudio(file, { onProgress: (p) => $('#bar').value = Math.round(p * 100) });
+        upload = new File([audio], `${file.name.replace(/\.[^.]+$/, '')}.opus`, { type: 'audio/ogg' });
+        $('#jobstatus').textContent = `audio extracted: ${(upload.size / 1e6).toFixed(1)} MB`;
+      } catch (e) {
+        if (file.size > maxUpload) {
+          throw new Error(`local extraction failed (${e.message}) and ${file.name} is `
+            + `${(file.size / 1e6).toFixed(0)} MB, too large to upload. `
+            + `Run: subtitler "${file.name}" --server ${location.origin} --mux`);
+        }
+        $('#jobstatus').textContent = `local extraction failed (${e.message}), uploading the file as is`;
+      }
+    } else if (file.size > maxUpload) {
       throw new Error(`${file.name} is ${(file.size / 1e6).toFixed(0)} MB, too large for the browser. `
         + `Run: subtitler "${file.name}" --server ${location.origin} --mux`);
     }

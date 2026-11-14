@@ -62,8 +62,9 @@ export const AUDIO_BITRATE = '48k';
 /** Above this the file is uploaded as-is: ffmpeg.wasm holds the whole input in memory. */
 export const LOCAL_EXTRACT_LIMIT = 1024 * 1024 * 1024;
 
-export function extractLocally(size, enabled) {
-  return Boolean(enabled) && Number.isFinite(size) && size <= LOCAL_EXTRACT_LIMIT;
+export function extractLocally(size, wasmAvailable = true) {
+  /** Default path: skip only when the wasm core is missing or the file is too big. */
+  return Boolean(wasmAvailable) && Number.isFinite(size) && size <= LOCAL_EXTRACT_LIMIT;
 }
 
 export function extractArgs({ input, output }) {

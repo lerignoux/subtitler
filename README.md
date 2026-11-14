@@ -23,10 +23,11 @@ then do the video work **in the browser** with FFmpeg.wasm.
 | subtitle track inside `.mkv` / `.mp4` | browser | `-c copy` mux, no re-encode |
 | burned-in captions | browser | libass `subtitles` filter + libx264 |
 
-Before the upload, ffmpeg.wasm strips the audio track (`-vn -ac 1 -ar 16000 -c:a
-libopus -b:a 48k`) so the server gets ~360 KB/min instead of the whole file.
-Uncheck **extract audio locally** to upload the file as-is; it is also skipped
-automatically above 1 GB, since ffmpeg.wasm holds the input in memory.
+Before the upload, ffmpeg.wasm always strips the audio track (`-vn -ac 1 -ar 16000
+-c:a libopus -b:a 48k`) so the server gets ~360 KB/min instead of the whole file.
+Extraction is skipped only when the file is over 1 GB (ffmpeg.wasm holds the input
+in memory) or the wasm core is unavailable; then the file is uploaded as-is when
+the API limit allows it.
 
 Languages: audio `auto / fr / zh / en / ja / es`, subtitles in `fr / zh / en`
 (English targets use Whisper's own translation, fr/zh go through NLLB-200).

@@ -81,9 +81,13 @@ test('extractArgs produces the 16 kHz mono opus whisper expects', () => {
   assert.ok(args.includes('-vn'));
 });
 
-test('extractLocally is off for files too big to hold in wasm memory', () => {
-  assert.equal(extractLocally(50 * 1024 * 1024, true), true);
-  assert.equal(extractLocally(LOCAL_EXTRACT_LIMIT + 1, true), false);
-  assert.equal(extractLocally(50, false), false);
-  assert.equal(extractLocally(undefined, true), false);
+test('extractLocally is the default upload path', () => {
+  assert.equal(extractLocally(50 * 1024 * 1024), true);
+  assert.equal(extractLocally(LOCAL_EXTRACT_LIMIT), true);
+});
+
+test('extractLocally skips only what wasm cannot handle', () => {
+  assert.equal(extractLocally(LOCAL_EXTRACT_LIMIT + 1), false, "too big to hold in wasm memory");
+  assert.equal(extractLocally(undefined), false);
+  assert.equal(extractLocally(50, false), false, "no wasm core served");
 });

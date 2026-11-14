@@ -89,12 +89,13 @@ def transcribe(audio: Path, model_size: str = DEFAULT_MODEL, language: str = "au
             if progress:
                 progress(s.end, info.duration or 0)
     except TypeError as e:
-        # faster-whisper >= 1.2 needs av >= 12.3 (see requirements.txt)
+        # faster-whisper 1.2 only works with av >= 12.3 and < 19 (see requirements.txt)
         if "metadata_errors" in str(e):
             raise RuntimeError(
-                "incompatible av/faster-whisper pair: faster-whisper calls "
-                "av.open(metadata_errors=...) which needs av>=12.3, "
-                f"installed av is {av_version()}. Rebuild the image, or pip install -U av"
+                "incompatible av/faster-whisper pair: faster-whisper 1.2 calls "
+                "av.open(metadata_errors=...), which needs 12.3 <= av < 19 "
+                f"(av 19 removed it), installed av is {av_version()}. "
+                "Rebuild with the pinned requirements.txt"
             ) from e
         raise
 

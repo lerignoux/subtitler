@@ -112,6 +112,6 @@ re-encodes the video with no text at all.
 | Symptom | Fix |
 | --- | --- |
 | `ffprobe: error while loading shared libraries: libquadmath.so.0` | partial apt install in the image; rebuild with `--no-cache`. `/api/health` reports it under `ffmpeg.error` |
-| `open() got an unexpected keyword argument 'metadata_errors'` | faster-whisper 1.2 needs `av>=12.3` but only declares `av>=11`. Rebuild with `--no-cache`; check with `podman-compose exec subtitler python3 -c "import av,faster_whisper;print(av.__version__, faster_whisper.__version__)"` |
+| `open() got an unexpected keyword argument 'metadata_errors'` | faster-whisper 1.2 needs `12.3 <= av < 19` (av 19 removed the kwarg, faster-whisper has no newer release). Rebuild with `--no-cache`; check with `podman-compose exec subtitler python3 -c "import av,faster_whisper;print(av.__version__, faster_whisper.__version__)"` |
 | `WARNING: Invalid HTTP request received` | something is speaking TLS to the plain HTTP port; open `http://127.0.0.1:8765` explicitly, or point your proxy at `proxy_pass http://127.0.0.1:8765;` |
 | Job stuck at 0% with "downloading … weights" | the container has no network to huggingface; add a proxy to `docker-compose.override.yml` or pre-download the model into `./models` |

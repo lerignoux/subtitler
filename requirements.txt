@@ -1,8 +1,9 @@
 faster-whisper>=1.1.0
 # faster-whisper 1.2 calls av.open(..., metadata_errors="ignore") but only
-# declares av>=11; the kwarg landed in av 12.3. Without this pin an older av
-# installs and every job dies with "open() got an unexpected keyword argument".
-av>=12.3
+# declares av>=11. That kwarg landed in av 12.3 and av 19.0.0 removed it (metadata
+# is always utf-8/surrogateescape now), and faster-whisper has had no release
+# since, so the working window is 12.3 <= av < 19.
+av>=12.3,<19
 fastapi>=0.115
 uvicorn>=0.30
 python-multipart>=0.0.12

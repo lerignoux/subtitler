@@ -40,6 +40,14 @@ def load_model(model_size: str = DEFAULT_MODEL, device: str | None = None,
     return _MODEL_CACHE[key], device, compute_type
 
 
+def av_version() -> str:
+    try:
+        import av
+        return getattr(av, "__version__", "unknown")
+    except ImportError:
+        return "not installed"
+
+
 def model_is_cached(model_size: str) -> bool:
     """True when the faster-whisper weights are already in the HF cache."""
     try:
@@ -72,13 +80,23 @@ def transcribe(audio: Path, model_size: str = DEFAULT_MODEL, language: str = "au
         vad_parameters=dict(min_silence_duration_ms=500),
     )
 
-    segments_iter, info = model.transcribe(str(audio), **kwargs)
+    try:
+        segments_iter, info = model.transcribe(str(audio), **kwargs)
 
-    segments: list[Segment] = []
-    for s in segments_iter:
-        segments.append(Segment(round(s.start, 3), round(s.end, 3), s.text.strip()))
-        if progress:
-            progress(s.end, info.duration or 0)
+        segments: list[Segment] = []
+        for s in segments_iter:
+            segments.append(Segment(round(s.start, 3), round(s.end, 3), s.text.strip()))
+            if progress:
+                progress(s.end, info.duration or 0)
+    except TypeError as e:
+        # faster-whisper >= 1.2 needs av >= 12.3 (see requirements.txt)
+        if "metadata_errors" in str(e):
+            raise RuntimeError(
+                "incompatible av/faster-whisper pair: faster-whisper calls "
+                "av.open(metadata_errors=...) which needs av>=12.3, "
+                f"installed av is {av_version()}. Rebuild the image, or pip install -U av"
+            ) from e
+        raise
 
     return Transcript(
         language=info.language,

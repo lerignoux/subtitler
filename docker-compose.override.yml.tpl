@@ -13,6 +13,9 @@ services:
       - ./jobs:/app/jobs
     environment:
       - NVIDIA_VISIBLE_DEVICES=all
+      # runtime proxy, needed the first time the container downloads whisper weights
+      # - HTTP_PROXY=http://192.168.2.3:6665
+      # - HTTPS_PROXY=http://192.168.2.3:6665
     # podman >= 4.1 reads this as --device nvidia.com/gpu=all
     devices:
       - nvidia.com/gpu=all

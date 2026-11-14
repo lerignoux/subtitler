@@ -51,7 +51,7 @@ $('#form').addEventListener('submit', async (e) => {
 
   setBusy(true);
   hide('#result'); hide('#browser'); hide('#error');
-  show('#bar');
+  show('#bar'); show('#jobstatus');
 
   try {
     const { job_id } = await (await fetch('/api/transcribe', { method: 'POST', body: fd })).json();
@@ -63,7 +63,7 @@ $('#form').addEventListener('submit', async (e) => {
     $('#error').textContent = String(err);
   } finally {
     setBusy(false);
-    hide('#bar');
+    hide('#bar'); hide('#jobstatus');
   }
 });
 
@@ -78,6 +78,7 @@ async function pollJob(id) {
     if (job.status === 'done') return job;
     if (job.status === 'error') throw new Error(job.message);
     $('#bar').value = job.progress;
+    $('#jobstatus').textContent = `${job.message} — ${job.progress}%`;
     await new Promise((r) => setTimeout(r, 800));
   }
 }

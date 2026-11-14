@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from .config import AUDIO_LANGS, DEFAULT_MODEL, MODELS, SUB_LANGS, detect_device, font_for
 from .media import check_tools
 from .pipeline import run
+from .transcribe import model_is_cached
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -87,17 +88,25 @@ def _execute(job_id: str, src: Path, model: str, language: str,
     try:
         res = run(src, out_dir=src.parent, model=model, audio_lang=language,
                   sub_lang=sub_lang, formats=formats,
-                  progress=_progress_cb(job_id))
+                  progress=_progress_cb(job_id), stage=_stage_cb(job_id))
     except Exception as e:
         job.update(status="error", message=str(e))
         return
     job.update(status="done", progress=100.0, message="done", result=res.as_dict())
 
 
+def _stage_cb(job_id: str):
+    def stage(message: str) -> None:
+        JOBS[job_id]["message"] = message
+    return stage
+
+
 def _progress_cb(job_id: str):
     def progress(done: float, total: float) -> None:
         if total > 0:
-            JOBS[job_id]["progress"] = round(min(99.0, 100.0 * done / total), 1)
+            job = JOBS[job_id]
+            job["progress"] = round(min(99.0, 100.0 * done / total), 1)
+            job["message"] = f"transcribing {done:.0f} / {total:.0f} s"
     return progress
 
 

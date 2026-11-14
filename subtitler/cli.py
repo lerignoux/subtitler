@@ -100,6 +100,7 @@ def main(argv: list[str] | None = None) -> int:
                 beam_size=args.beam_size, vad=not args.no_vad,
                 keep_audio=args.keep_audio,
                 progress=None if args.json else _progress,
+                stage=None if args.json else (lambda msg: print(f"  {msg}...")),
             )
         except Exception as e:
             if not args.json:

@@ -51,6 +51,16 @@ def test_transcribe_refuses_when_ffmpeg_is_broken(client, monkeypatch):
     assert "libquadmath" in res.json()["detail"]
 
 
+def test_job_message_tracks_progress_and_stages(client):
+    api.JOBS["abc123"] = {"status": "running", "progress": 0.0, "message": "queued",
+                          "source": "movie.mkv", "started": 0}
+    api._stage_cb("abc123")("translating fr -> zh")
+    assert api.JOBS["abc123"]["message"] == "translating fr -> zh"
+    api._progress_cb("abc123")(30.0, 120.0)
+    assert api.JOBS["abc123"]["progress"] == 25.0
+    assert api.JOBS["abc123"]["message"] == "transcribing 30 / 120 s"
+
+
 def test_transcribe_returns_job_id_immediately(client):
     assert upload(client).json()["job_id"]
 

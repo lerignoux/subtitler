@@ -11,7 +11,7 @@ from . import subtitles as sub_mod
 from . import translate as tr_mod
 from .config import DEFAULT_MODEL
 from .media import extract_audio, probe
-from .transcribe import Transcript, transcribe
+from .transcribe import Transcript, model_is_cached, transcribe
 
 
 @dataclass
@@ -48,13 +48,14 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
         formats: list[str] | None = None, burn_in: bool = False,
         device: str | None = None, compute_type: str | None = None,
         beam_size: int = 5, vad: bool = True, keep_audio: bool = False,
-        progress=None) -> Result:
+        progress=None, stage=None) -> Result:
     """source -> wav -> whisper -> (optional translate) -> srt/vtt/json -> (optional burn).
 
     sub_lang: None = same language as the audio. 'en' uses whisper's own translate
     task; 'fr'/'zh' go through NLLB.
     """
     t0 = time.time()
+    stage = stage or (lambda msg: None)
     source = Path(source).expanduser().resolve()
     if not source.exists():
         raise FileNotFoundError(source)
@@ -67,6 +68,7 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
         pass
 
     wav = out_dir / f".{source.stem}.audio.wav"
+    stage("extracting audio")
     extract_audio(source, wav)
 
     # English subtitles: let whisper translate directly (better than post-translation)
@@ -74,6 +76,9 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
     if sub_lang == "en" and audio_lang not in ("en",):
         whisper_task = "translate"
 
+    stage(f"loading {model} + transcribing"
+          if model_is_cached(model) else
+          f"downloading {model} weights, first run only")
     tr: Transcript = transcribe(
         wav, model_size=model, language=audio_lang, task=whisper_task,
         device=device, compute_type=compute_type, beam_size=beam_size, vad=vad,
@@ -85,12 +90,15 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
     segments = tr.segments
 
     if target == "en" and whisper_task == "transcribe" and detected != "en":
+        stage(f"translating {detected} -> {target}")
         segments = tr_mod.translate(segments, detected, "en")
     elif target in ("fr", "zh") and target != detected:
+        stage(f"translating {detected} -> {target}")
         segments = tr_mod.translate(segments, detected, target)
 
     tr.segments = segments
     suffix = f".{target}" if target != detected else ""
+    stage("writing " + ", ".join(formats))
     files = sub_mod.write(tr, out_dir, source.stem, formats, suffix=suffix)
 
     burned = None
@@ -98,6 +106,7 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
         if not info["has_video"]:
             raise RuntimeError("burn-in needs a video input")
         srt = files.get("srt") or sub_mod.write(tr, out_dir, source.stem, ["srt"], suffix=suffix)["srt"]
+        stage("burning subtitles")
         burned = burn_mod.burn(source, srt, out_dir / f"{source.stem}.subbed.mkv",
                                style=burn_mod.style_for(target))
 

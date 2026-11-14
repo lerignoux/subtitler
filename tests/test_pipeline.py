@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 import subtitler.pipeline as pipeline
-from subtitler.transcribe import Segment, Transcript
+from subtitler.transcribe import Segment, Transcript, model_is_cached
 from subtitler.media import extract_audio
 from tests.conftest import needs_ffmpeg
 
@@ -92,6 +92,21 @@ def test_run_reports_progress(sample_video, tmp_path, stubs):
     assert seen == [(1.5, 2.0)]
 
 
+def test_run_reports_stages(sample_video, tmp_path, stubs):
+    seen = []
+    pipeline.run(sample_video, out_dir=tmp_path, model="small", stage=seen.append)
+    assert seen[0] == "extracting audio"
+    assert "small" in seen[1]
+    assert seen[-1] == "writing srt"
+
+
+def test_run_reports_burn_stage(sample_video, tmp_path, stubs, monkeypatch):
+    monkeypatch.setattr(pipeline.burn_mod, "burn", lambda video, srt, out, style=None: out)
+    seen = []
+    pipeline.run(sample_video, out_dir=tmp_path, model="small", burn_in=True, stage=seen.append)
+    assert "burning subtitles" in seen
+
+
 def test_run_burns_when_asked(sample_video, tmp_path, stubs, monkeypatch):
     monkeypatch.setattr(pipeline.burn_mod, "burn",
                         lambda video, srt, out, style=None: out)
@@ -119,3 +134,7 @@ def test_result_as_dict_is_json_friendly(sample_video, tmp_path, stubs):
     assert data["burned"] is None
     assert all(isinstance(v, str) for v in data["files"].values())
     assert data["elapsed"] >= 0
+
+
+def test_model_is_cached_is_false_for_a_model_that_is_not_local():
+    assert model_is_cached("definitely-not-a-model") is False

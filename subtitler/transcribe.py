@@ -40,6 +40,19 @@ def load_model(model_size: str = DEFAULT_MODEL, device: str | None = None,
     return _MODEL_CACHE[key], device, compute_type
 
 
+def model_is_cached(model_size: str) -> bool:
+    """True when the faster-whisper weights are already in the HF cache."""
+    try:
+        from huggingface_hub import scan_cache_dir
+    except ImportError:
+        return False
+    try:
+        return any(r.repo_id == f"Systran/faster-whisper-{model_size}"
+                   for r in scan_cache_dir().repos)
+    except Exception:
+        return False
+
+
 def transcribe(audio: Path, model_size: str = DEFAULT_MODEL, language: str = "auto",
                task: str = "transcribe", device: str | None = None,
                compute_type: str | None = None, beam_size: int = 5, vad: bool = True,

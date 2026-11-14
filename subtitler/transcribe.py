@@ -8,6 +8,8 @@ from pathlib import Path
 from .config import DEFAULT_MODEL, detect_device
 
 _MODEL_CACHE: dict[tuple[str, str, str], object] = {}
+# requested (model, device, compute_type) -> (used device, used compute_type, note)
+_DEVICE: dict[tuple[str, str, str], tuple[str, str, str]] = {}
 
 
 @dataclass
@@ -29,15 +31,35 @@ class Transcript:
 
 def load_model(model_size: str = DEFAULT_MODEL, device: str | None = None,
                compute_type: str | None = None):
+    """Return (model, device, compute_type, note).
+
+    A GPU the container can see is not a GPU ctranslate2 can use: without cuBLAS it
+    raises "Library libcublas.so.12 is not found or cannot be loaded". That is an
+    image problem, so fall back to cpu/int8 and say so instead of failing the job.
+    """
     from faster_whisper import WhisperModel
 
     dev, ct = detect_device()
     device = device or dev
     compute_type = compute_type or ct
     key = (model_size, device, compute_type)
-    if key not in _MODEL_CACHE:
-        _MODEL_CACHE[key] = WhisperModel(model_size, device=device, compute_type=compute_type)
-    return _MODEL_CACHE[key], device, compute_type
+    if key in _DEVICE:
+        device, compute_type, note = _DEVICE[key]
+        return _MODEL_CACHE[(model_size, device, compute_type)], device, compute_type, note
+
+    note = ""
+    try:
+        model = WhisperModel(model_size, device=device, compute_type=compute_type)
+    except (RuntimeError, ValueError) as e:
+        if device != "cuda":
+            raise
+        device, compute_type = "cpu", "int8"
+        note = str(e)
+        model = WhisperModel(model_size, device=device, compute_type=compute_type)
+
+    _MODEL_CACHE[(model_size, device, compute_type)] = model
+    _DEVICE[key] = (device, compute_type, note)
+    return model, device, compute_type, note
 
 
 def av_version() -> str:
@@ -70,7 +92,7 @@ def transcribe(audio: Path, model_size: str = DEFAULT_MODEL, language: str = "au
     `language`: ISO code or 'auto'. `task`: 'transcribe' or 'translate' (whisper
     translate always outputs English).
     """
-    model, device, compute_type = load_model(model_size, device, compute_type)
+    model, device, compute_type, note = load_model(model_size, device, compute_type)
 
     kwargs = dict(
         language=None if language in (None, "auto") else language,
@@ -105,5 +127,5 @@ def transcribe(audio: Path, model_size: str = DEFAULT_MODEL, language: str = "au
         duration=round(info.duration or 0, 3),
         segments=segments,
         model=model_size,
-        device=f"{device}/{compute_type}",
+        device=f"{device}/{compute_type}" + (f" (fallback: {note})" if note else ""),
     )

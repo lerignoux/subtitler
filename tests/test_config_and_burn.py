@@ -1,5 +1,10 @@
-from subtitler import burn
-from subtitler.config import BURN_STYLE, detect_device, font_for
+import sys
+import types
+
+from subtitler import burn, config
+from subtitler.burn import style_for
+from subtitler.config import (CUDA_LIBS, BURN_STYLE, cuda_libs_ok, cuda_status,
+                              detect_device, font_for)
 from tests.conftest import needs_ffmpeg
 
 
@@ -76,8 +81,42 @@ def test_font_for_uses_cjk_candidates_for_japanese(tmp_path, monkeypatch):
 
 
 def test_detect_device_falls_back_to_cpu(monkeypatch):
-    monkeypatch.setattr("subtitler.config.shutil.which", lambda name: None)
+    monkeypatch.setattr("subtitler.config.cuda_status", lambda: (False, "no GPU visible in the container"))
     assert detect_device() == ("cpu", "int8")
+
+
+def test_detect_device_uses_cuda_only_when_cuda_status_agrees(monkeypatch):
+    monkeypatch.setattr("subtitler.config.cuda_status", lambda: (True, ""))
+    assert detect_device() == ("cuda", "float16")
+
+
+def test_cuda_status_needs_both_the_driver_and_cublas(monkeypatch):
+    fake = types.SimpleNamespace(get_cuda_device_count=lambda: 1)
+    monkeypatch.setitem(sys.modules, "ctranslate2", fake)
+    monkeypatch.setattr("subtitler.config.cuda_libs_ok", lambda: "libcublas.so.12")
+
+    ok, reason = cuda_status()
+    assert ok is False
+    assert "libcublas.so.12" in reason and "WITH_GPU=1" in reason
+
+
+def test_cuda_status_ok_when_a_gpu_and_libs_are_there(monkeypatch):
+    fake = types.SimpleNamespace(get_cuda_device_count=lambda: 1)
+    monkeypatch.setitem(sys.modules, "ctranslate2", fake)
+    monkeypatch.setattr("subtitler.config.cuda_libs_ok", lambda: "")
+    assert cuda_status() == (True, "")
+
+
+def test_cuda_status_without_a_gpu(monkeypatch):
+    fake = types.SimpleNamespace(get_cuda_device_count=lambda: 0)
+    monkeypatch.setitem(sys.modules, "ctranslate2", fake)
+    ok, reason = cuda_status()
+    assert ok is False and reason == "no GPU visible in the container"
+
+
+def test_cuda_libs_ok_names_the_first_missing_one():
+    # this container has no GPU at all
+    assert cuda_libs_ok() in config.CUDA_LIBS
 
 
 def test_burn_style_is_libass_force_style():

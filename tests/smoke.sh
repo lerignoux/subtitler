@@ -28,6 +28,9 @@ h = json.load(sys.stdin)
 print("device:", h["device"], "| wasm:", h["wasm"], "| fonts:", h["fonts"])
 if not h["ffmpeg"]["ok"]:
     sys.exit("ffmpeg broken in the image: " + h["ffmpeg"]["error"])
+cuda = h.get("cuda", {"ok": True, "reason": ""})
+if not cuda["ok"]:
+    print("  cuda off:", cuda["reason"])
 '
 
 echo "==> static assets"

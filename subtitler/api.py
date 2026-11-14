@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import (AUDIO_LANGS, DEFAULT_MODEL, MAX_UPLOAD_BYTES, MODELS, SUB_LANGS,
-                     detect_device, font_for)
+                     cuda_status, detect_device, font_for)
 from .media import check_tools
 from .pipeline import run
 from .transcribe import model_is_cached
@@ -49,7 +49,9 @@ JOBS_DIR = Path(os.environ.get("SUBTITLER_JOBS_DIR", ROOT / "jobs"))
 @app.get("/api/health")
 def health():
     dev, ct = detect_device()
+    gpu_ok, gpu_reason = cuda_status()
     return {"ok": True, "device": f"{dev}/{ct}", "ffmpeg": {"ok": ffmpeg_ok, "error": ffmpeg_error},
+            "cuda": {"ok": gpu_ok, "reason": gpu_reason},
             "models": list(MODELS),
             "default_model": DEFAULT_MODEL, "audio_languages": AUDIO_LANGS,
             "subtitle_languages": SUB_LANGS,

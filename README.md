@@ -47,9 +47,20 @@ podman-compose up --build -d      # or: COMPOSE="podman-compose" ./tests/smoke.s
   for the build proxy, the NVIDIA GPU block and the host model cache.
 
 - `./models` holds the Whisper weights so they survive rebuilds.
-- GPU: see `docker-compose.override.yml` (not committed) for the NVIDIA block.
 - The image vendors `@ffmpeg/core` (~31MB) at build time; `tools/fetch_wasm.sh`
   does the download when it is not already on disk.
+
+### GPU
+
+`WITH_GPU=1` (the default) installs cuBLAS 12: ctranslate2 loads `libcublas.so.12`
+by name, a slim image has none, and torch ≥ 2.15 ships CUDA 13 (`libcublas.so.13`)
+so it no longer provides it. That wheel is ~600MB — use `--build-arg WITH_GPU=0`
+for a slim CPU-only image, or mount the host's CUDA 12 libraries instead (the
+override template shows both).
+
+`/api/health` reports `cuda: {ok, reason}`. A GPU that cannot load cuBLAS is
+reported as `cpu`, and a job that hits it falls back to `cpu/int8` and says so in
+its result instead of dying.
 
 ## Run without Docker
 
@@ -114,4 +125,5 @@ re-encodes the video with no text at all.
 | `ffprobe: error while loading shared libraries: libquadmath.so.0` | partial apt install in the image; rebuild with `--no-cache`. `/api/health` reports it under `ffmpeg.error` |
 | `open() got an unexpected keyword argument 'metadata_errors'` | faster-whisper 1.2 needs `12.3 <= av < 19` (av 19 removed the kwarg, faster-whisper has no newer release). Rebuild with `--no-cache`; check with `podman-compose exec subtitler python3 -c "import av,faster_whisper;print(av.__version__, faster_whisper.__version__)"` |
 | `WARNING: Invalid HTTP request received` | something is speaking TLS to the plain HTTP port; open `http://127.0.0.1:8765` explicitly, or point your proxy at `proxy_pass http://127.0.0.1:8765;` |
+| `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but the image has no cuBLAS 12. Rebuild with `--build-arg WITH_GPU=1` (default) or mount the host libs; `subtitler info` prints why cuda is off |
 | Job stuck at 0% with "downloading … weights" | the container has no network to huggingface; add a proxy to `docker-compose.override.yml` or pre-download the model into `./models` |

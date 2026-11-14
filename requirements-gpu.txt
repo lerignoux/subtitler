@@ -1,0 +1,4 @@
+# GPU STT. ctranslate2 dlopen()s libcublas.so.12 by name; a slim image has no
+# cuBLAS at all and torch >= 2.15 moved to CUDA 13 (libcublas.so.13), so nothing
+# else in the image provides it. Installed when the image is built WITH_GPU=1.
+nvidia-cublas-cu12>=12.4,<13

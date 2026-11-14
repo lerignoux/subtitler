@@ -30,11 +30,17 @@ FROM base AS subtitler
 WORKDIR /app/subtitler
 
 # STT deps first (fast layer), then the optional fr/zh translation deps (torch is heavy).
-COPY requirements.txt requirements-translate.txt pyproject.toml README.md ./
+COPY requirements.txt requirements-gpu.txt requirements-translate.txt pyproject.toml README.md ./
 COPY subtitler/ ./subtitler/
 
+# WITH_GPU=1 installs cuBLAS 12 (~600MB wheel): ctranslate2 dlopen()s libcublas.so.12
+# for CUDA STT and a slim image has nothing providing it.
+ARG WITH_GPU=1
 ARG WITH_TRANSLATE=1
 RUN --mount=type=cache,target=/root/.cache/uv uv pip install -r requirements.txt
+RUN --mount=type=cache,target=/root/.cache/uv if [ "$WITH_GPU" = "1" ]; then \
+      uv pip install -r requirements-gpu.txt; \
+    fi
 RUN --mount=type=cache,target=/root/.cache/uv if [ "$WITH_TRANSLATE" = "1" ]; then \
       uv pip install -r requirements-translate.txt; \
     fi
@@ -46,8 +52,9 @@ COPY tools/ ./tools/
 # ffmpeg.wasm for the browser (31MB). Skipped when web/vendor is already on disk.
 RUN if [ ! -f web/vendor/ffmpeg/core/dist/esm/ffmpeg-core.wasm ]; then ./tools/fetch_wasm.sh; fi
 
-# torch ships the libcudnn / libcublas that ctranslate2 needs for CUDA STT.
-ENV LD_LIBRARY_PATH=/app/.venv/lib/python3.12/site-packages/torch/lib
+# Where uv pip put the nvidia wheels. torch >= 2.15 ships CUDA 13 (libcublas.so.13),
+# the wrong soname for ctranslate2, so cuBLAS 12 must come from requirements-gpu.txt.
+ENV LD_LIBRARY_PATH=/app/.venv/lib/python3.12/site-packages/nvidia/cublas/lib
 ENV HF_HOME=/app/models \
     SUBTITLER_HOST=0.0.0.0 \
     SUBTITLER_PORT=80 \

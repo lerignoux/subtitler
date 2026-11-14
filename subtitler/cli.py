@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .config import AUDIO_LANGS, DEFAULT_MODEL, MODELS, SUB_LANGS, detect_device
+from .config import AUDIO_LANGS, DEFAULT_MODEL, MODELS, SUB_LANGS, cuda_status, detect_device
 
 SUBCOMMANDS = {"serve", "info"}
 
@@ -78,6 +78,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "info":
         dev, ct = detect_device()
         print(f"device: {dev}/{ct}")
+        gpu_ok, gpu_reason = cuda_status()
+        if not gpu_ok:
+            print(f"  gpu: {gpu_reason}")
         print("models:")
         for name, note in MODELS.items():
             print(f"  {name:<16} {note}")

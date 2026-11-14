@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
-import subprocess
 from pathlib import Path
 
 # STT models (faster-whisper / CTranslate2 names)
@@ -78,22 +76,45 @@ def font_for(lang: str) -> dict | None:
     return None
 
 
-def detect_device() -> tuple[str, str]:
-    """Return (device, compute_type) for faster-whisper."""
+# ctranslate2 dlopen()s these when device="cuda": the driver (injected by the
+# container runtime) and cuBLAS 12 (not in a slim image, see requirements-gpu.txt).
+CUDA_LIBS = ("libcuda.so.1", "libcublas.so.12")
+
+
+def cuda_libs_ok() -> str:
+    """First CUDA library ctranslate2 needs that cannot be loaded, '' when all load."""
+    import ctypes
+
+    for lib in CUDA_LIBS:
+        try:
+            ctypes.CDLL(lib)
+        except OSError:
+            return lib
+    return ""
+
+
+def cuda_status() -> tuple[bool, str]:
+    """(usable, why not) for GPU STT. A visible GPU is not enough, cuBLAS must load too."""
     try:
         import ctranslate2
-
-        if ctranslate2.get_cuda_device_count() > 0:
-            return "cuda", "float16"
+    except ImportError:
+        return False, "ctranslate2 is not installed"
+    try:
+        if ctranslate2.get_cuda_device_count() < 1:
+            return False, "no GPU visible in the container"
     except Exception:
-        pass
-    if shutil.which("nvidia-smi"):
-        try:
-            out = subprocess.run(
-                ["nvidia-smi", "-L"], capture_output=True, text=True, timeout=10
-            )
-            if "GPU" in out.stdout:
-                return "cuda", "float16"
-        except Exception:
-            pass
+        return False, "no GPU visible in the container"
+
+    missing = cuda_libs_ok()
+    if missing:
+        return False, (f"GPU visible but {missing} cannot be loaded "
+                       "(build with --build-arg WITH_GPU=1)")
+    return True, ""
+
+
+def detect_device() -> tuple[str, str]:
+    """Return (device, compute_type) for faster-whisper."""
+    usable, _ = cuda_status()
+    if usable:
+        return "cuda", "float16"
     return "cpu", "int8"

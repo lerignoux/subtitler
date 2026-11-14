@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  BURN_STYLE, burnArgs, burnFilter, clampProgress, containerOf, embedArgs,
+  AUDIO_BITRATE, AUDIO_SAMPLE_RATE, LOCAL_EXTRACT_LIMIT, BURN_STYLE, burnArgs, burnFilter,
+  clampProgress, containerOf, embedArgs, extractArgs, extractLocally,
   fontGroup, mimeFor, outputContainer, subtitleCodec,
 } from '../../web/ffmpeg-ops.js';
 
@@ -68,4 +69,21 @@ test('clampProgress keeps ffmpeg.wasm progress events usable', () => {
   assert.equal(clampProgress(1.7), 1);
   assert.equal(clampProgress(Number.NaN), 0);
   assert.equal(clampProgress(undefined), 0);
+});
+
+test('extractArgs produces the 16 kHz mono opus whisper expects', () => {
+  const args = extractArgs({ input: 'input.mkv', output: 'audio.opus' });
+  assert.equal(args[args.indexOf('-ar') + 1], String(AUDIO_SAMPLE_RATE));
+  assert.equal(args[args.indexOf('-ac') + 1], '1');
+  assert.equal(args[args.indexOf('-c:a') + 1], 'libopus');
+  assert.equal(args[args.indexOf('-b:a') + 1], AUDIO_BITRATE);
+  assert.equal(args.at(-1), 'audio.opus');
+  assert.ok(args.includes('-vn'));
+});
+
+test('extractLocally is off for files too big to hold in wasm memory', () => {
+  assert.equal(extractLocally(50 * 1024 * 1024, true), true);
+  assert.equal(extractLocally(LOCAL_EXTRACT_LIMIT + 1, true), false);
+  assert.equal(extractLocally(50, false), false);
+  assert.equal(extractLocally(undefined, true), false);
 });

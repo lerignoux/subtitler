@@ -4,13 +4,15 @@ Local video/audio → subtitles. Upload to your own server for speech-to-text,
 then do the video work **in the browser** with FFmpeg.wasm.
 
 ```
-┌──────────────────────────┐        ┌────────────────────────┐
-│ Browser                  │  audio │ FastAPI + faster-whisper│
-│  FFmpeg.wasm             │ ─────▶ │  STT (Whisper, GPU ok)  │
-│   · add subtitle track   │ ◀───── │  → SRT / VTT / JSON     │
-│   · burn into video      │  srt   │  → translation (NLLB)   │
-└──────────────────────────┘        └────────────────────────┘
-        video is never re-encoded on the server
+┌──────────────────────────┐   opus  ┌────────────────────────┐
+│ Browser                  │ ──────▶ │ FastAPI + faster-whisper│
+│  FFmpeg.wasm             │ ◀────── │  STT (Whisper, GPU ok)  │
+│   · extract audio        │   srt   │  → SRT / VTT / JSON     │
+│   · add subtitle track   │         │  → translation (NLLB)   │
+│   · burn into video      │         └────────────────────────┘
+└──────────────────────────┘
+   only a 16 kHz mono opus track is uploaded (~360 KB/min)
+   the video is never re-encoded on the server
 ```
 
 ## What you get
@@ -20,6 +22,11 @@ then do the video work **in the browser** with FFmpeg.wasm.
 | `.srt` / `.vtt` / `.json` | server | download link |
 | subtitle track inside `.mkv` / `.mp4` | browser | `-c copy` mux, no re-encode |
 | burned-in captions | browser | libass `subtitles` filter + libx264 |
+
+Before the upload, ffmpeg.wasm strips the audio track (`-vn -ac 1 -ar 16000 -c:a
+libopus -b:a 48k`) so the server gets ~360 KB/min instead of the whole file.
+Uncheck **extract audio locally** to upload the file as-is; it is also skipped
+automatically above 1 GB, since ffmpeg.wasm holds the input in memory.
 
 Languages: audio `auto / fr / zh / en / ja / es`, subtitles in `fr / zh / en`
 (English targets use Whisper's own translation, fr/zh go through NLLB-200).

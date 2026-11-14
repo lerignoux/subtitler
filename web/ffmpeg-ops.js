@@ -53,6 +53,27 @@ export function embedArgs({ input, srt, output, container }) {
   return ['-i', input, '-i', srt, '-c', 'copy', '-c:s', subtitleCodec(container), output];
 }
 
+/* ---- audio extraction, so the server only receives a small compressed track ---- */
+
+/** Whisper wants 16 kHz mono; 48 kbps opus is ~1/5 of the equivalent wav. */
+export const AUDIO_SAMPLE_RATE = 16000;
+export const AUDIO_BITRATE = '48k';
+
+/** Above this the file is uploaded as-is: ffmpeg.wasm holds the whole input in memory. */
+export const LOCAL_EXTRACT_LIMIT = 1024 * 1024 * 1024;
+
+export function extractLocally(size, enabled) {
+  return Boolean(enabled) && Number.isFinite(size) && size <= LOCAL_EXTRACT_LIMIT;
+}
+
+export function extractArgs({ input, output }) {
+  return [
+    '-i', input, '-vn', '-map', 'a:0?',
+    '-ac', '1', '-ar', String(AUDIO_SAMPLE_RATE),
+    '-c:a', 'libopus', '-b:a', AUDIO_BITRATE, output,
+  ];
+}
+
 export function mimeFor(container) {
   return { mkv: 'video/x-matroska', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime' }[container]
     || 'application/octet-stream';

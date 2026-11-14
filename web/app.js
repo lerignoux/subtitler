@@ -1,4 +1,5 @@
-import { processVideo } from '/ffmpeg-client.js';
+import { extractAudio, processVideo } from '/ffmpeg-client.js';
+import { extractLocally } from '/ffmpeg-ops.js';
 
 const $ = (s) => document.querySelector(s);
 let health = null;
@@ -42,18 +43,28 @@ $('#form').addEventListener('submit', async (e) => {
   if (!file) return;
 
   const fmts = [...document.querySelectorAll('[data-fmt]:checked')].map((c) => c.dataset.fmt);
-  const fd = new FormData();
-  fd.append('file', file);
-  fd.append('model', $('#model').value);
-  fd.append('language', $('#language').value);
-  fd.append('sub_lang', $('#sub_lang').value);
-  fd.append('formats', fmts.join(',') || 'srt');
 
   setBusy(true);
   hide('#result'); hide('#browser'); hide('#error');
   show('#bar'); show('#jobstatus');
+  $('#bar').value = 0;
 
   try {
+    let upload = file;
+    if (extractLocally(file.size, $('#local_audio').checked)) {
+      $('#jobstatus').textContent = 'extracting audio in your browser (ffmpeg.wasm)…';
+      const audio = await extractAudio(file, { onProgress: (p) => $('#bar').value = Math.round(p * 100) });
+      upload = new File([audio], `${file.name.replace(/\.[^.]+$/, '')}.opus`, { type: 'audio/ogg' });
+      $('#jobstatus').textContent = `audio extracted: ${(upload.size / 1e6).toFixed(1)} MB`;
+    }
+
+    const fd = new FormData();
+    fd.append('file', upload);
+    fd.append('model', $('#model').value);
+    fd.append('language', $('#language').value);
+    fd.append('sub_lang', $('#sub_lang').value);
+    fd.append('formats', fmts.join(',') || 'srt');
+
     const { job_id } = await (await fetch('/api/transcribe', { method: 'POST', body: fd })).json();
     const job = await pollJob(job_id);
     render(job);

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { burnArgs, embedArgs } from '../../web/ffmpeg-ops.js';
+import { burnArgs, embedArgs, extractArgs } from '../../web/ffmpeg-ops.js';
 import { coreAvailable, loadCore } from './core.mjs';
 
 const LATIN_FONTS = [
@@ -111,4 +111,28 @@ test('muxing adds a subtitle track without re-encoding', skip, async () => {
 
   assert.ok(streams.some(([, type]) => type === 'subtitle'), `no subtitle stream in ${streams}`);
   assert.equal(streams.filter(([, type]) => type === 'video').length, 1);
+});
+
+test('audio extraction gives mono opus, far smaller than the video', skip, async () => {
+  const core = await loadCore();
+  const sample = makeSample();
+  core.FS.writeFile('input.mp4', new Uint8Array(fs.readFileSync(sample)));
+
+  const audio = await run(core, extractArgs({ input: 'input.mp4', output: 'audio.opus' }), 'audio.opus');
+
+  const streams = execFileSync('ffprobe', ['-v', 'error', '-show_entries',
+    'stream=codec_name,codec_type,channels', '-of', 'csv=p=0', audio],
+    { encoding: 'utf8' }).trim().split('\n').map((line) => line.split(','));
+
+  assert.equal(streams.length, 1, `expected audio only, got ${streams}`);
+  const [codec, type, channels] = streams[0];
+  // opus always reports 48 kHz in the container; -ar 16000 limits the encoded bandwidth
+  assert.deepEqual([codec, type, channels], ['opus', 'audio', '1']);
+
+  // the point of local extraction is a smaller upload: compare with the wav whisper would need
+  const wav = path.join(tmp, 'audio.wav');
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', sample, '-vn',
+    '-ac', '1', '-ar', '16000', wav], { stdio: 'ignore' });
+  assert.ok(fs.statSync(audio).size * 3 < fs.statSync(wav).size,
+    `opus ${fs.statSync(audio).size}B vs wav ${fs.statSync(wav).size}B`);
 });

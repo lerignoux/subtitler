@@ -1,10 +1,11 @@
+import subprocess
 from pathlib import Path
 
 import pytest
 
 import subtitler.pipeline as pipeline
 from subtitler.transcribe import Segment, Transcript, model_is_cached
-from subtitler.media import extract_audio
+from subtitler.media import extract_audio, probe
 from tests.conftest import needs_ffmpeg
 
 pytestmark = needs_ffmpeg
@@ -138,3 +139,22 @@ def test_result_as_dict_is_json_friendly(sample_video, tmp_path, stubs):
 
 def test_model_is_cached_is_false_for_a_model_that_is_not_local():
     assert model_is_cached("definitely-not-a-model") is False
+
+
+@pytest.fixture
+def opus_upload(sample_video, tmp_path):
+    """What the browser sends when it extracts the audio locally."""
+    out = tmp_path / "voice.opus"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(sample_video),
+                    "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "48k", str(out)],
+                   check=True)
+    return out
+
+
+def test_run_accepts_the_compressed_audio_upload(opus_upload, tmp_path, stubs):
+    res = pipeline.run(opus_upload, out_dir=tmp_path, model="small", keep_audio=True)
+    wav = tmp_path / ".voice.audio.wav"
+    info = probe(wav)
+    assert info["has_video"] is False
+    assert info["raw"]["streams"][0]["sample_rate"] == "16000"
+    assert res.files["srt"].exists()

@@ -6,7 +6,7 @@
 import { FFmpeg } from '/vendor/ffmpeg/ffmpeg/dist/esm/index.js';
 import { fetchFile } from '/vendor/ffmpeg/util/dist/esm/index.js';
 import {
-  burnArgs, clampProgress, containerOf, embedArgs, mimeFor, outputContainer,
+  burnArgs, clampProgress, containerOf, embedArgs, extractArgs, mimeFor, outputContainer,
 } from '/ffmpeg-ops.js';
 
 let ffmpeg = null;
@@ -24,6 +24,30 @@ export async function loadFFmpeg(onLog) {
   });
   ffmpeg = f;
   return f;
+}
+
+/**
+ * Pull the audio track out locally (16 kHz mono opus) so the server gets a few
+ * hundred KB instead of the whole video. Returns a Blob ready to POST.
+ */
+export async function extractAudio(file, { onProgress } = {}) {
+  const f = await loadFFmpeg();
+  const input = `input.${containerOf(file.name)}`;
+  const output = 'audio.opus';
+
+  progressCb = onProgress;
+  try {
+    await f.writeFile(input, await fetchFile(file));
+    await f.exec(extractArgs({ input, output }));
+    const data = await f.readFile(output);
+    if (!data || data.length === 0) throw new Error('no audio track in this file');
+    return new Blob([data], { type: 'audio/ogg' });
+  } finally {
+    progressCb = null;
+    for (const p of [input, output]) {
+      try { await f.deleteFile(p); } catch (_) { /* nothing to clean */ }
+    }
+  }
 }
 
 export async function processVideo({ file, srtText, mode, family, font, onProgress }) {

@@ -40,6 +40,15 @@ def test_health_reports_device_models_and_wasm(client):
     assert "large-v3" in body["models"]
     assert "zh" in body["subtitle_languages"]
     assert isinstance(body["wasm"], bool)
+    assert body["ffmpeg"] == {"ok": True, "error": ""}
+
+
+def test_transcribe_refuses_when_ffmpeg_is_broken(client, monkeypatch):
+    monkeypatch.setattr(api, "ffmpeg_ok", False)
+    monkeypatch.setattr(api, "ffmpeg_error", "ffprobe: error while loading shared libraries: libquadmath.so.0")
+    res = upload(client)
+    assert res.status_code == 503
+    assert "libquadmath" in res.json()["detail"]
 
 
 def test_transcribe_returns_job_id_immediately(client):

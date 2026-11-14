@@ -1,6 +1,7 @@
 import pytest
 
-from subtitler.media import check_ffmpeg, extract_audio, output_path_for, probe
+import subtitler.media as media
+from subtitler.media import check_ffmpeg, check_tools, extract_audio, output_path_for, probe
 from tests.conftest import needs_ffmpeg
 
 pytestmark = needs_ffmpeg
@@ -49,3 +50,17 @@ def test_output_path_for_creates_dir(tmp_path):
 
 def test_check_ffmpeg_ok():
     check_ffmpeg()
+
+
+def test_check_tools_ok():
+    ok, message = check_tools()
+    assert ok is True
+    assert message == ""
+
+
+def test_check_tools_reports_a_binary_that_cannot_start(monkeypatch):
+    """Stands in for `ffprobe: error while loading shared libraries: libquadmath.so.0`."""
+    monkeypatch.setattr(media, "FFMPEG", "/usr/bin/false")
+    ok, message = check_tools()
+    assert ok is False
+    assert "/usr/bin/false" in message

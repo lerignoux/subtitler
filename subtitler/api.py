@@ -10,6 +10,7 @@ import os
 import shutil
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
@@ -17,13 +18,25 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import AUDIO_LANGS, DEFAULT_MODEL, MODELS, SUB_LANGS, detect_device, font_for
+from .media import check_tools
 from .pipeline import run
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
 WASM_CORE = WEB / "vendor/ffmpeg/core/dist/esm/ffmpeg-core.wasm"
 
-app = FastAPI(title="subtitler", version="0.1.0")
+# checked once at import: a broken ffmpeg shows up in /api/health instead of as a job error
+ffmpeg_ok, ffmpeg_error = check_tools()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if not ffmpeg_ok:
+        print(f"warning: ffmpeg toolchain unusable -> {ffmpeg_error}", flush=True)
+    yield
+
+
+app = FastAPI(title="subtitler", version="0.1.0", lifespan=lifespan)
 
 JOBS: dict[str, dict] = {}
 JOBS_DIR = Path(os.environ.get("SUBTITLER_JOBS_DIR", ROOT / "jobs"))
@@ -32,7 +45,8 @@ JOBS_DIR = Path(os.environ.get("SUBTITLER_JOBS_DIR", ROOT / "jobs"))
 @app.get("/api/health")
 def health():
     dev, ct = detect_device()
-    return {"ok": True, "device": f"{dev}/{ct}", "models": list(MODELS),
+    return {"ok": True, "device": f"{dev}/{ct}", "ffmpeg": {"ok": ffmpeg_ok, "error": ffmpeg_error},
+            "models": list(MODELS),
             "default_model": DEFAULT_MODEL, "audio_languages": AUDIO_LANGS,
             "subtitle_languages": SUB_LANGS,
             "wasm": WASM_CORE.exists(),
@@ -48,6 +62,8 @@ def transcribe_endpoint(
     sub_lang: str = Form(""),
     formats: str = Form("srt,vtt,json"),
 ):
+    if not ffmpeg_ok:
+        raise HTTPException(503, f"ffmpeg toolchain unusable: {ffmpeg_error}")
     job_id = uuid.uuid4().hex[:12]
     job_dir = JOBS_DIR / job_id
     job_dir.mkdir(parents=True, exist_ok=True)

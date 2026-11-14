@@ -18,6 +18,17 @@ def check_ffmpeg() -> None:
         raise RuntimeError("ffmpeg not found. Install it (install.sh does it for you).")
 
 
+def check_tools() -> tuple[bool, str]:
+    """Are ffmpeg and ffprobe runnable? Catches broken installs (missing shared libs)."""
+    for tool in (FFMPEG, "ffprobe"):
+        try:
+            subprocess.run([tool, "-version"], capture_output=True, text=True, check=True)
+        except (FileNotFoundError, OSError, subprocess.CalledProcessError) as exc:
+            detail = (getattr(exc, "stderr", None) or str(exc)).strip()
+            return False, f"{tool}: {detail}"
+    return True, ""
+
+
 def probe(path: Path) -> dict:
     cmd = [
         "ffprobe", "-v", "error", "-print_format", "json",

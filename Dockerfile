@@ -16,10 +16,9 @@ ARG HTTPS_PROXY
 ARG UV_DEFAULT_INDEX
 ENV UV_LINK_MODE=copy
 
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+RUN --mount=type=cache,target=/var/cache/apt/archives,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
-      ffmpeg curl fonts-dejavu-core fonts-noto-cjk
+      ffmpeg curl libquadmath0 fonts-dejavu-core fonts-noto-cjk
 
 RUN python -m pip install --upgrade pip uv wheel
 RUN mkdir /app && uv venv /app/.venv

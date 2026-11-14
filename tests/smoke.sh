@@ -4,16 +4,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+COMPOSE=${COMPOSE:-"docker compose"}
 PORT=${PORT:-8765}
 URL=http://127.0.0.1:$PORT
 
 echo "==> build"
-docker compose build
+$COMPOSE build
 
 echo "==> up"
-docker compose up -d
+$COMPOSE up -d
 
-cleanup() { docker compose down; }
+cleanup() { $COMPOSE down; }
 trap cleanup EXIT
 
 echo "==> wait for /api/health"

@@ -16,9 +16,10 @@ ARG HTTPS_PROXY
 ARG UV_DEFAULT_INDEX
 ENV UV_LINK_MODE=copy
 
-RUN --mount=type=cache,target=/var/cache/apt/archives,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends \
-      ffmpeg curl libquadmath0 fonts-dejavu-core fonts-noto-cjk
+# No BuildKit cache mounts: `sharing=` is docker-only and podman chokes on it.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ffmpeg curl libquadmath0 fonts-dejavu-core fonts-noto-cjk \
+ && rm -rf /var/lib/apt/lists/*
 
 RUN python -m pip install --upgrade pip uv wheel
 RUN mkdir /app && uv venv /app/.venv

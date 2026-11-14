@@ -30,6 +30,12 @@ Languages: audio `auto / fr / zh / en / ja / es`, subtitles in `fr / zh / en`
 docker compose up --build -d      # web UI on http://localhost:8765
 ```
 
+Podman works too, the image uses no BuildKit-only features:
+
+```bash
+podman-compose up --build -d      # or: COMPOSE="podman-compose" ./tests/smoke.sh
+```
+
 - `docker-compose.override.yml` is local (gitignored): copy `docker-compose.override.yml.tpl`
   for the build proxy, the NVIDIA GPU block and the host model cache.
 

@@ -19,9 +19,14 @@ then do the video work **in the browser** with FFmpeg.wasm.
 
 | Output | Where | How |
 |---|---|---|
-| `.srt` / `.vtt` / `.json` | server | download link |
-| subtitle track inside `.mkv` / `.mp4` | browser | `-c copy` mux, no re-encode |
+| `.srt` | server | download link, always produced |
+| subtitle track inside `.mkv` / `.mp4` | browser | `-c copy` mux, no re-encode — **default** |
 | burned-in captions | browser | libass `subtitles` filter + libx264 |
+| `.vtt` / `.json` | server | API and CLI only (`-f srt,vtt,json`), not in the UI |
+
+The web UI asks for nothing beyond the file: one dropdown for the video output
+(**embed subtitle track** / **burn into video** / **nothing**), embed being the
+default. Audio-only inputs say so and skip that step.
 
 Before the upload, ffmpeg.wasm always strips the audio track (`-vn -ac 1 -ar 16000
 -c:a libopus -b:a 48k`) so the server gets ~360 KB/min instead of the whole file.

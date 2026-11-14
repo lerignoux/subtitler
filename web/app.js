@@ -1,5 +1,5 @@
 import { extractAudio, processVideo } from '/ffmpeg-client.js';
-import { extractLocally, LOCAL_EXTRACT_LIMIT } from '/ffmpeg-ops.js';
+import { extractLocally, isAudioOnly, LOCAL_EXTRACT_LIMIT } from '/ffmpeg-ops.js';
 
 const $ = (s) => document.querySelector(s);
 let health = null;
@@ -42,8 +42,6 @@ $('#form').addEventListener('submit', async (e) => {
   const file = $('#file').files[0];
   if (!file) return;
 
-  const fmts = [...document.querySelectorAll('[data-fmt]:checked')].map((c) => c.dataset.fmt);
-
   setBusy(true);
   hide('#result'); hide('#browser'); hide('#error');
   show('#bar'); show('#jobstatus');
@@ -76,7 +74,7 @@ $('#form').addEventListener('submit', async (e) => {
     fd.append('model', $('#model').value);
     fd.append('language', $('#language').value);
     fd.append('sub_lang', $('#sub_lang').value);
-    fd.append('formats', fmts.join(',') || 'srt');
+    fd.append('formats', 'srt');
 
     const { job_id } = await (await fetch('/api/transcribe', { method: 'POST', body: fd })).json();
     const job = await pollJob(job_id);
@@ -144,42 +142,44 @@ async function fetchPreview(job) {
 /* ---- video output, done locally with ffmpeg.wasm ---- */
 
 async function browserStep(job, file) {
-  const modes = [];
-  if ($('#embed').checked) modes.push('embed');
-  if ($('#burn').checked) modes.push('burn');
-  if (!modes.length) return;
+  const mode = $('#video_output').value;
+  if (mode === 'none') return;
+
+  show('#browser');
+  if (isAudioOnly(file.name, file.type)) {
+    $('#browser-bar').hidden = true;
+    status(`${file.name} has no video track: nothing to mux or burn`);
+    return;
+  }
 
   const srtUrl = job.download?.srt;
   if (!srtUrl) throw new Error('no SRT was produced, cannot process the video');
 
-  show('#browser');
+  $('#browser-bar').hidden = false;
   objectUrls.forEach(URL.revokeObjectURL);
   objectUrls = [];
   const outputs = $('#browser-outputs');
   outputs.innerHTML = '';
 
-  for (const mode of modes) {
-    const label = mode === 'burn' ? 'burning subtitles' : 'adding subtitle track';
-    status(`${label}… (ffmpeg.wasm runs in your browser, this re-encodes locally)`);
-    $('#browser-bar').value = 0;
+  const label = mode === 'burn' ? 'burning subtitles' : 'adding subtitle track';
+  status(`${label}… (ffmpeg.wasm runs in your browser, this re-encodes locally)`);
+  $('#browser-bar').value = 0;
 
-    const srtText = await (await fetch(srtUrl)).text();
-    const lang = job.result.subtitle_language;
-    let font = null;
-    if (mode === 'burn') font = await loadFont(lang);
+  const srtText = await (await fetch(srtUrl)).text();
+  const lang = job.result.subtitle_language;
+  const font = mode === 'burn' ? await loadFont(lang) : null;
 
-    const { blob, container } = await processVideo({
-      file, srtText, mode, font,
-      family: font?.family,
-      onProgress: (p) => $('#browser-bar').value = Math.round(p * 100),
-    });
+  const { blob, container } = await processVideo({
+    file, srtText, mode, font,
+    family: font?.family,
+    onProgress: (p) => $('#browser-bar').value = Math.round(p * 100),
+  });
 
-    const url = URL.createObjectURL(blob);
-    objectUrls.push(url);
-    const stem = file.name.replace(/\.[^.]+$/, '');
-    outputs.appendChild(link(url, `${label} done — download ${container}`, `${stem}.${mode}.${container}`));
-    status(`${label}: done (${(blob.size / 1e6).toFixed(1)} MB)`);
-  }
+  const url = URL.createObjectURL(blob);
+  objectUrls.push(url);
+  const outName = `${file.name.replace(/\.[^.]+$/, '')}.${mode === 'burn' ? 'burned' : 'subbed'}.${container}`;
+  outputs.appendChild(link(url, `download ${outName}`, outName));
+  status(`${label}: done (${(blob.size / 1e6).toFixed(1)} MB)`);
 }
 
 async function loadFont(lang) {

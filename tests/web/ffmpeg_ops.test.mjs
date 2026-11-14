@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   AUDIO_BITRATE, AUDIO_SAMPLE_RATE, LOCAL_EXTRACT_LIMIT, BURN_STYLE, burnArgs, burnFilter,
-  clampProgress, containerOf, embedArgs, extractArgs, extractLocally,
+  clampProgress, containerOf, embedArgs, extractArgs, extractLocally, isAudioOnly,
   fontGroup, mimeFor, outputContainer, subtitleCodec,
 } from '../../web/ffmpeg-ops.js';
 
@@ -90,4 +90,14 @@ test('extractLocally skips only what wasm cannot handle', () => {
   assert.equal(extractLocally(LOCAL_EXTRACT_LIMIT + 1), false, "too big to hold in wasm memory");
   assert.equal(extractLocally(undefined), false);
   assert.equal(extractLocally(50, false), false, "no wasm core served");
+});
+
+test('isAudioOnly knows which inputs have no video to process', () => {
+  assert.equal(isAudioOnly('song.mp3'), true);
+  assert.equal(isAudioOnly('voice.WAV'), true);
+  assert.equal(isAudioOnly('take.mka'), true);
+  assert.equal(isAudioOnly('movie.mkv'), false, "mkv mime is usually empty");
+  assert.equal(isAudioOnly('movie.mp4', 'video/mp4'), false);
+  assert.equal(isAudioOnly('no-extension', 'audio/ogg'), true);
+  assert.equal(isAudioOnly(), false);
 });

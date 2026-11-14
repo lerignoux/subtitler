@@ -20,6 +20,16 @@ export function subtitleCodec(container) {
   return MP4_LIKE.includes(container) ? 'mov_text' : 'srt';
 }
 
+/** Inputs with no video track: nothing to mux or burn in the browser. */
+export const AUDIO_EXT = ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus', 'oga', 'mka', 'wma'];
+
+export function isAudioOnly(filename = '', mime = '') {
+  const name = String(filename);
+  const dot = name.lastIndexOf('.');
+  const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
+  return AUDIO_EXT.includes(ext) || String(mime).startsWith('audio/');
+}
+
 export function fontGroup(lang) {
   return ['zh', 'ja'].includes(lang) ? 'cjk' : 'latin';
 }

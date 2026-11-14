@@ -91,8 +91,29 @@ def test_serve_parser_defaults():
 def test_build_parser_accepts_the_documented_flags():
     args = cli.build_parser().parse_args(
         ["a.mkv", "-o", "out", "-m", "medium", "-l", "zh", "-s", "fr",
-         "-f", "srt,vtt", "--burn", "--device", "cuda", "--no-vad"])
+         "-f", "srt,vtt", "--burn", "--mux", "--device", "cuda", "--no-vad"])
     assert args.inputs == ["a.mkv"]
     assert (args.model, args.language, args.sub_lang) == ("medium", "zh", "fr")
     assert args.format == "srt,vtt"
-    assert args.burn is True and args.no_vad is True
+    assert args.burn is True and args.mux is True and args.no_vad is True
+
+
+def test_build_parser_server_flag():
+    args = cli.build_parser().parse_args(["a.mkv", "--server", "http://127.0.0.1:8765", "--mux"])
+    assert args.server == "http://127.0.0.1:8765"
+    assert args.mux is True
+
+
+def test_server_mode_calls_remote_not_local_pipeline(movie, result, capsys, monkeypatch):
+    seen = {}
+
+    def remote_process(src, server=None, **kwargs):
+        seen["server"] = server
+        return result
+
+    import subtitler.remote as remote
+
+    monkeypatch.setattr(remote, "process", remote_process)
+    assert cli.main([str(movie), "--server", "http://host:8765", "--mux"]) == 0
+    assert seen["server"] == "http://host:8765"
+    assert "muxed" not in capsys.readouterr().out  # result has no muxed file

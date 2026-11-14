@@ -7,7 +7,6 @@ track muxing) happens in the browser with ffmpeg.wasm, see web/ffmpeg-client.js.
 from __future__ import annotations
 
 import os
-import shutil
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -17,7 +16,8 @@ from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadF
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .config import AUDIO_LANGS, DEFAULT_MODEL, MODELS, SUB_LANGS, detect_device, font_for
+from .config import (AUDIO_LANGS, DEFAULT_MODEL, MAX_UPLOAD_BYTES, MODELS, SUB_LANGS,
+                     detect_device, font_for)
 from .media import check_tools
 from .pipeline import run
 from .transcribe import model_is_cached
@@ -25,6 +25,9 @@ from .transcribe import model_is_cached
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
 WASM_CORE = WEB / "vendor/ffmpeg/core/dist/esm/ffmpeg-core.wasm"
+
+DEFAULT_HOST = os.environ.get("SUBTITLER_HOST", "127.0.0.1")
+DEFAULT_PORT = int(os.environ.get("SUBTITLER_PORT", "8765"))
 
 # checked once at import: a broken ffmpeg shows up in /api/health instead of as a job error
 ffmpeg_ok, ffmpeg_error = check_tools()
@@ -51,6 +54,7 @@ def health():
             "default_model": DEFAULT_MODEL, "audio_languages": AUDIO_LANGS,
             "subtitle_languages": SUB_LANGS,
             "wasm": WASM_CORE.exists(),
+            "max_upload": MAX_UPLOAD_BYTES,
             "fonts": {lang: (font_for(lang) or {}).get("family") for lang in SUB_LANGS}}
 
 
@@ -69,8 +73,20 @@ def transcribe_endpoint(
     job_dir = JOBS_DIR / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
     src = job_dir / Path(file.filename or "input").name
+    written = 0
     with src.open("wb") as f:
-        shutil.copyfileobj(file.file, f)
+        while chunk := file.file.read(1 << 20):
+            written += len(chunk)
+            if written > MAX_UPLOAD_BYTES:
+                f.close()
+                src.unlink(missing_ok=True)
+                raise HTTPException(
+                    413,
+                    f"upload over {MAX_UPLOAD_BYTES // 1024 ** 2} MB: run "
+                    f"`subtitler <file> --server http://{DEFAULT_HOST}:{DEFAULT_PORT}` "
+                    "instead, it extracts the audio locally and only uploads that",
+                )
+            f.write(chunk)
 
     JOBS[job_id] = {"status": "queued", "progress": 0.0, "message": "queued",
                     "source": src.name, "started": time.time()}
@@ -147,7 +163,7 @@ def font(lang: str = "en"):
 app.mount("/", StaticFiles(directory=WEB, html=True), name="web")
 
 
-def run_server(host: str = "127.0.0.1", port: int = 8765, jobs_dir: str = "jobs") -> None:
+def run_server(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, jobs_dir: str = "jobs") -> None:
     import uvicorn
 
     global JOBS_DIR

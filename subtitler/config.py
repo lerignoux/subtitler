@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -14,6 +15,10 @@ MODELS = {
     "small": "fast, low quality",
 }
 DEFAULT_MODEL = "large-v3"
+
+# Upload limit for the web API. Bigger files go through the CLI with --server,
+# which extracts the audio locally instead of shipping the whole video.
+MAX_UPLOAD_BYTES = int(os.environ.get("SUBTITLER_MAX_UPLOAD", 1024 ** 3))
 
 # Audio languages we care about (whisper supports ~100, we expose these + auto)
 AUDIO_LANGS = ["auto", "fr", "zh", "en", "ja", "es"]

@@ -1,7 +1,11 @@
+import subprocess
+from pathlib import Path
+
 import pytest
 
 import subtitler.media as media
-from subtitler.media import check_ffmpeg, check_tools, extract_audio, output_path_for, probe
+from subtitler.media import (check_ffmpeg, check_tools, extract_audio, extract_compressed,
+                             mux_subtitles, output_path_for, probe, subtitle_output_ext)
 from tests.conftest import needs_ffmpeg
 
 pytestmark = needs_ffmpeg
@@ -64,3 +68,38 @@ def test_check_tools_reports_a_binary_that_cannot_start(monkeypatch):
     ok, message = check_tools()
     assert ok is False
     assert "/usr/bin/false" in message
+
+
+def test_subtitle_output_ext_keeps_mp4_and_rewrites_the_rest():
+    assert subtitle_output_ext(Path("movie.mp4")) == ".mp4"
+    assert subtitle_output_ext(Path("movie.MOV")) == ".mov"
+    assert subtitle_output_ext(Path("movie.mkv")) == ".mkv"
+    assert subtitle_output_ext(Path("movie.avi")) == ".mkv"
+
+
+def test_extract_compressed_is_mono_opus_and_much_smaller_than_wav(sample_video, tmp_path):
+    wav = extract_audio(sample_video, tmp_path / "a.wav")
+    opus = extract_compressed(sample_video, tmp_path / "a.opus")
+
+    stream = probe(opus)["raw"]["streams"][0]
+    assert (stream["codec_name"], stream["channels"]) == ("opus", 1)
+    assert opus.stat().st_size * 3 < wav.stat().st_size
+
+
+def test_extract_compressed_rejects_a_file_without_audio(tmp_path):
+    silent = tmp_path / "no-audio.mkv"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi",
+                    "-i", "color=c=black:s=64x64:d=1", "-an", silent], check=True)
+    with pytest.raises(RuntimeError, match="audio extraction failed"):
+        extract_compressed(silent, tmp_path / "out.opus")
+
+
+def test_mux_subtitles_adds_a_track_without_re_encoding(sample_video, tmp_path):
+    srt = tmp_path / "subs.srt"
+    srt.write_text("1\n00:00:00,500 --> 00:00:01,500\nBonjour\n", encoding="utf-8")
+    out = mux_subtitles(sample_video, srt, tmp_path / f"out{subtitle_output_ext(sample_video)}")
+
+    types = [s["codec_type"] for s in probe(out)["raw"]["streams"]]
+    assert types.count("subtitle") == 1
+    assert types.count("video") == 1
+    assert out.stat().st_size < sample_video.stat().st_size + 10_000

@@ -61,6 +61,21 @@ def test_job_message_tracks_progress_and_stages(client):
     assert api.JOBS["abc123"]["message"] == "transcribing 30 / 120 s"
 
 
+def test_upload_over_the_limit_is_refused(client, monkeypatch):
+    monkeypatch.setattr(api, "MAX_UPLOAD_BYTES", 1024)
+    res = client.post(
+        "/api/transcribe",
+        files={"file": ("huge.mkv", b"x" * 4096, "video/x-matroska")},
+        data={"model": "small", "formats": "srt"})
+    assert res.status_code == 413
+    assert "--server" in res.json()["detail"]
+    assert not api.JOBS, "a refused upload must not leave a job behind"
+
+
+def test_health_reports_the_upload_limit(client):
+    assert client.get("/api/health").json()["max_upload"] == 1024 ** 3
+
+
 def test_transcribe_returns_job_id_immediately(client):
     assert upload(client).json()["job_id"]
 

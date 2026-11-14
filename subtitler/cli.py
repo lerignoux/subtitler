@@ -27,6 +27,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-f", "--format", default="srt",
                    help="comma separated: srt,vtt,json (default srt)")
     p.add_argument("--burn", action="store_true", help="burn subtitles into the video")
+    p.add_argument("--mux", action="store_true", help="mux the subtitles into a copy of the video (no re-encode)")
+    p.add_argument("--server", default=None, metavar="URL",
+                   help="use a running subtitler server for STT: extracts the audio locally, "
+                        "uploads only that, then muxes/burns locally (for files too big for the browser)")
     p.add_argument("--device", default=None, choices=["cuda", "cpu"])
     p.add_argument("--compute-type", default=None,
                    choices=["float16", "bfloat16", "int8", "int8_float16", "float32"])
@@ -51,6 +55,13 @@ def _progress(done: float, total: float) -> None:
     pct = min(100.0, 100.0 * done / total)
     bar = "#" * int(pct // 3)
     sys.stdout.write(f"\r  [{bar:<33}] {pct:5.1f}%  ")
+    sys.stdout.flush()
+
+
+def _progress_job(job: dict) -> None:
+    pct = float(job.get("progress", 0.0))
+    bar = "#" * int(pct // 3)
+    sys.stdout.write(f"\r  [{bar:<33}] {pct:5.1f}%  {job.get('message', ''):<38}")
     sys.stdout.flush()
 
 
@@ -93,15 +104,25 @@ def main(argv: list[str] | None = None) -> int:
         if not args.json:
             print(f"[{i + 1}/{len(inputs)}] {src.name}")
         try:
-            res = run(
-                src, out_dir=args.out, model=args.model, audio_lang=args.language,
-                sub_lang=args.sub_lang, formats=formats, burn_in=args.burn,
-                device=args.device, compute_type=args.compute_type,
-                beam_size=args.beam_size, vad=not args.no_vad,
-                keep_audio=args.keep_audio,
-                progress=None if args.json else _progress,
-                stage=None if args.json else (lambda msg: print(f"  {msg}...")),
-            )
+            if args.server:
+                from .remote import process as remote_process
+
+                res = remote_process(
+                    src, server=args.server, out_dir=args.out, model=args.model,
+                    audio_lang=args.language, sub_lang=args.sub_lang, formats=formats,
+                    burn_in=args.burn, mux=args.mux, keep_audio=args.keep_audio,
+                    progress=None if args.json else _progress_job,
+                )
+            else:
+                res = run(
+                    src, out_dir=args.out, model=args.model, audio_lang=args.language,
+                    sub_lang=args.sub_lang, formats=formats, burn_in=args.burn, mux=args.mux,
+                    device=args.device, compute_type=args.compute_type,
+                    beam_size=args.beam_size, vad=not args.no_vad,
+                    keep_audio=args.keep_audio,
+                    progress=None if args.json else _progress,
+                    stage=None if args.json else (lambda msg: print(f"  {msg}...")),
+                )
         except Exception as e:
             if not args.json:
                 print(f"\n  ERROR: {e}", file=sys.stderr)
@@ -117,6 +138,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {fmt:<5} -> {path}")
             if res.burned:
                 print(f"  burned-> {res.burned}")
+            if res.muxed:
+                print(f"  muxed -> {res.muxed}")
         results.append(res.as_dict())
 
     if args.json:

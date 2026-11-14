@@ -10,7 +10,7 @@ from . import burn as burn_mod
 from . import subtitles as sub_mod
 from . import translate as tr_mod
 from .config import DEFAULT_MODEL
-from .media import extract_audio, probe
+from .media import extract_audio, mux_subtitles, probe, subtitle_output_ext
 from .transcribe import Transcript, model_is_cached, transcribe
 
 
@@ -26,6 +26,7 @@ class Result:
     device: str
     files: dict[str, Path] = field(default_factory=dict)
     burned: Path | None = None
+    muxed: Path | None = None
     elapsed: float = 0.0
 
     def as_dict(self) -> dict:
@@ -40,12 +41,13 @@ class Result:
             "elapsed": round(self.elapsed, 2),
             "files": {k: str(v) for k, v in self.files.items()},
             "burned": str(self.burned) if self.burned else None,
+            "muxed": str(self.muxed) if self.muxed else None,
         }
 
 
 def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
         audio_lang: str = "auto", sub_lang: str | None = None,
-        formats: list[str] | None = None, burn_in: bool = False,
+        formats: list[str] | None = None, burn_in: bool = False, mux: bool = False,
         device: str | None = None, compute_type: str | None = None,
         beam_size: int = 5, vad: bool = True, keep_audio: bool = False,
         progress=None, stage=None) -> Result:
@@ -110,6 +112,15 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
         burned = burn_mod.burn(source, srt, out_dir / f"{source.stem}.subbed.mkv",
                                style=burn_mod.style_for(target))
 
+    muxed = None
+    if mux:
+        if not info["has_video"]:
+            raise RuntimeError("muxing needs a video input")
+        srt = files.get("srt") or sub_mod.write(tr, out_dir, source.stem, ["srt"], suffix=suffix)["srt"]
+        stage("muxing subtitles")
+        muxed = mux_subtitles(source, srt,
+                              out_dir / f"{source.stem}.subbed{subtitle_output_ext(source)}")
+
     if not keep_audio and wav.exists():
         wav.unlink()
 
@@ -117,5 +128,5 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
         source=source, out_dir=out_dir, language=detected,
         language_probability=tr.language_probability, subtitle_language=target,
         duration=tr.duration, model=tr.model, device=tr.device, files=files,
-        burned=burned, elapsed=time.time() - t0,
+        burned=burned, muxed=muxed, elapsed=time.time() - t0,
     )

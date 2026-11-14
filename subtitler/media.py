@@ -12,6 +12,14 @@ FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".flv", ".ts", ".m4v", ".wmv", ".ogv"}
 AUDIO_EXT = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus", ".oga", ".mka", ".wma"}
 
+# containers that can carry a subtitle track with their own subtitle codec
+MP4_LIKE = {".mp4", ".m4v", ".mov"}
+
+
+def subtitle_output_ext(video: Path) -> str:
+    """Container we can mux subtitles into: keep mp4/mov, everything else becomes mkv."""
+    return video.suffix.lower() if video.suffix.lower() in MP4_LIKE else ".mkv"
+
 
 def check_ffmpeg() -> None:
     if not shutil.which("ffmpeg"):
@@ -27,6 +35,36 @@ def check_tools() -> tuple[bool, str]:
             detail = (getattr(exc, "stderr", None) or str(exc)).strip()
             return False, f"{tool}: {detail}"
     return True, ""
+
+
+def extract_compressed(path: Path, out_opus: Path) -> Path:
+    """16 kHz mono opus: all the server needs for STT (~360 KB/min)."""
+    check_ffmpeg()
+    out_opus.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        FFMPEG, "-y", "-loglevel", "error", "-i", str(path),
+        "-vn", "-map", "a:0?", "-ac", "1", "-ar", "16000",
+        "-c:a", "libopus", "-b:a", "48k", str(out_opus),
+    ]
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode != 0 or not out_opus.exists() or out_opus.stat().st_size == 0:
+        raise RuntimeError(f"audio extraction failed: {p.stderr.strip()[-800:]}")
+    return out_opus
+
+
+def mux_subtitles(video: Path, srt: Path, out: Path) -> Path:
+    """Add an srt track without re-encoding (mkv -> srt, mp4/mov -> mov_text)."""
+    check_ffmpeg()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    codec = "mov_text" if out.suffix.lower() in (".mp4", ".m4v", ".mov") else "srt"
+    cmd = [
+        FFMPEG, "-y", "-loglevel", "error", "-i", str(video), "-i", str(srt),
+        "-c", "copy", "-c:s", codec, str(out),
+    ]
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode != 0:
+        raise RuntimeError(f"muxing failed: {p.stderr.strip()[-800:]}")
+    return out
 
 
 def probe(path: Path) -> dict:

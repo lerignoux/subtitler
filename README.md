@@ -64,9 +64,25 @@ subtitler serve --port 8765
 ```bash
 subtitler info                                  # device, models, languages
 subtitler video.mp4 -s en -f srt,vtt            # subtitles next to the file
+subtitler video.mkv --mux                       # subtitles + muxed copy, all local
 subtitler video.mkv --burn -s zh                # burn server-side (needs CJK font)
 subtitler *.mkv -m large-v3-turbo --json
 ```
+
+## Big files (over 1 GB)
+
+The browser refuses them: ffmpeg.wasm holds the whole input in memory, and the
+API rejects uploads over `SUBTITLER_MAX_UPLOAD` (default 1 GB). Use the CLI
+against the same server instead — it extracts the audio with your local ffmpeg,
+uploads only that (~360 KB/min), and re-integrates locally:
+
+```bash
+subtitler big.mkv --server http://localhost:8765 --mux    # no re-encode, fast
+subtitler big.mkv --server http://localhost:8765 --burn   # re-encodes locally
+```
+
+The server never sees the video, only the opus track. `--server` works with any
+number of files in one call and prints the same progress bar as the web UI.
 
 ## Tests
 
@@ -84,8 +100,9 @@ re-encodes the video with no text at all.
 
 ## Limits
 
-- Browser processing keeps input and output in wasm memory: stay well under a
-  few GB per file, and expect a single-threaded libx264 encode.
+- Browser processing keeps input and output in wasm memory: stay under 1 GB per
+  file, and expect a single-threaded libx264 encode. Above that use the CLI with
+  `--server`.
 - Burning CJK captions downloads a CJK font (~20MB) once per session.
 - Embedded tracks: `.mkv` (srt) and `.mp4/.mov` (mov_text). WebM tracks are not
   supported by the wasm core.

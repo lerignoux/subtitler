@@ -1,5 +1,5 @@
 import { extractAudio, processVideo } from '/ffmpeg-client.js';
-import { extractLocally } from '/ffmpeg-ops.js';
+import { extractLocally, LOCAL_EXTRACT_LIMIT } from '/ffmpeg-ops.js';
 
 const $ = (s) => document.querySelector(s);
 let health = null;
@@ -56,6 +56,9 @@ $('#form').addEventListener('submit', async (e) => {
       const audio = await extractAudio(file, { onProgress: (p) => $('#bar').value = Math.round(p * 100) });
       upload = new File([audio], `${file.name.replace(/\.[^.]+$/, '')}.opus`, { type: 'audio/ogg' });
       $('#jobstatus').textContent = `audio extracted: ${(upload.size / 1e6).toFixed(1)} MB`;
+    } else if (file.size > (health?.max_upload || LOCAL_EXTRACT_LIMIT)) {
+      throw new Error(`${file.name} is ${(file.size / 1e6).toFixed(0)} MB, too large for the browser. `
+        + `Run: subtitler "${file.name}" --server ${location.origin} --mux`);
     }
 
     const fd = new FormData();

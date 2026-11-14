@@ -123,6 +123,20 @@ def test_run_burn_needs_video_input(sample_video, tmp_path, stubs, monkeypatch):
         pipeline.run(wav, out_dir=out_dir, model="small", burn_in=True)
 
 
+def test_run_muxes_when_asked(sample_video, tmp_path, stubs):
+    res = pipeline.run(sample_video, out_dir=tmp_path, model="small", mux=True)
+    assert res.muxed == tmp_path / "sample.subbed.mp4"
+    types = [s["codec_type"] for s in probe(res.muxed)["raw"]["streams"]]
+    assert types.count("subtitle") == 1
+    assert res.as_dict()["muxed"].endswith("sample.subbed.mp4")
+
+
+def test_run_mux_needs_video_input(sample_video, tmp_path, stubs):
+    wav = extract_audio(sample_video, tmp_path / "voice.wav")
+    with pytest.raises(RuntimeError, match="muxing needs a video input"):
+        pipeline.run(wav, out_dir=tmp_path / "out", model="small", mux=True)
+
+
 def test_run_missing_input_raises(tmp_path, stubs):
     with pytest.raises(FileNotFoundError):
         pipeline.run(tmp_path / "absent.mkv", out_dir=tmp_path)

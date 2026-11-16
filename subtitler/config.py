@@ -35,6 +35,15 @@ NLLB_LANG = {
 
 TRANSLATION_MODEL = "facebook/nllb-200-distilled-600M"
 
+# Whisper and NLLB weights are fetched from huggingface on first use, from inside
+# the container. When that fails the raw error is a connection stack trace, so
+# every model-loading failure ends with this.
+MODEL_DOWNLOAD_HINT = (
+    "if the weights are not cached yet this is usually the container having no direct "
+    "internet: set HTTP_PROXY/HTTPS_PROXY in docker-compose.override.yml, or pre-download "
+    "the model on the host into the mounted ./models dir (HF_HOME=/app/models hf download <repo>)"
+)
+
 # ffmpeg subtitles filter style (libass ForceStyle)
 BURN_STYLE = (
     "FontName=DejaVu Sans"

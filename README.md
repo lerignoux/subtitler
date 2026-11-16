@@ -68,6 +68,32 @@ override template shows both).
 reported as `cpu`, and a job that hits it falls back to `cpu/int8` and says so in
 its result instead of dying.
 
+### Network and model weights
+
+Whisper and NLLB weights are downloaded **inside the container** on first use,
+into `HF_HOME=/app/models` (mounted from the host by the override file). The
+build proxy does not help there — the running container needs it too:
+
+```yaml
+environment:
+  - HTTP_PROXY=http://192.168.2.3:6665
+  - HTTPS_PROXY=http://192.168.2.3:6665
+  - NO_PROXY=localhost,127.0.0.1
+```
+
+`docker-compose.override.yml.tpl` ships with this enabled. socks5 is fine for
+curl but python needs `pysocks`, so use the http proxy.
+
+Or skip the download altogether by fetching on the host into the mounted dir:
+
+```bash
+HF_HOME=/home/laurent/app/models/huggingface hf download Systran/faster-whisper-large-v3
+HF_HOME=/home/laurent/app/models/huggingface hf download facebook/nllb-200-distilled-600M   # fr/zh output
+```
+
+(`huggingface-cli download` on older huggingface_hub). A failed load now names
+the model and points at both fixes.
+
 ## Run without Docker
 
 ```bash
@@ -132,4 +158,4 @@ re-encodes the video with no text at all.
 | `open() got an unexpected keyword argument 'metadata_errors'` | faster-whisper 1.2 needs `12.3 <= av < 19` (av 19 removed the kwarg, faster-whisper has no newer release). Rebuild with `--no-cache`; check with `podman-compose exec subtitler python3 -c "import av,faster_whisper;print(av.__version__, faster_whisper.__version__)"` |
 | `WARNING: Invalid HTTP request received` | something is speaking TLS to the plain HTTP port; open `http://127.0.0.1:8765` explicitly, or point your proxy at `proxy_pass http://127.0.0.1:8765;` |
 | `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but the image has no cuBLAS 12. Rebuild with `--build-arg WITH_GPU=1` (default) or mount the host libs; `subtitler info` prints why cuda is off |
-| Job stuck at 0% with "downloading … weights" | the container has no network to huggingface; add a proxy to `docker-compose.override.yml` or pre-download the model into `./models` |
+| `could not load facebook/nllb-200-distilled-600M` or a job stuck at 0% "downloading … weights" | the container has no direct internet: runtime proxy in `docker-compose.override.yml` (see Network and model weights) or pre-download into `./models` |

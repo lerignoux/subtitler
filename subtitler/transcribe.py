@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import DEFAULT_MODEL, detect_device
+from .config import DEFAULT_MODEL, MODEL_DOWNLOAD_HINT, detect_device
 
 _MODEL_CACHE: dict[tuple[str, str, str], object] = {}
 # requested (model, device, compute_type) -> (used device, used compute_type, note)
@@ -49,13 +49,17 @@ def load_model(model_size: str = DEFAULT_MODEL, device: str | None = None,
 
     note = ""
     try:
-        model = WhisperModel(model_size, device=device, compute_type=compute_type)
-    except (RuntimeError, ValueError) as e:
-        if device != "cuda":
-            raise
-        device, compute_type = "cpu", "int8"
-        note = str(e)
-        model = WhisperModel(model_size, device=device, compute_type=compute_type)
+        try:
+            model = WhisperModel(model_size, device=device, compute_type=compute_type)
+        except (RuntimeError, ValueError) as e:
+            if device != "cuda":
+                raise
+            device, compute_type = "cpu", "int8"
+            note = str(e)
+            model = WhisperModel(model_size, device=device, compute_type=compute_type)
+    except Exception as e:
+        raise RuntimeError(f"could not load Systran/faster-whisper-{model_size}: {e} — "
+                           f"{MODEL_DOWNLOAD_HINT}") from e
 
     _MODEL_CACHE[(model_size, device, compute_type)] = model
     _DEVICE[key] = (device, compute_type, note)

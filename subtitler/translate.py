@@ -6,7 +6,7 @@ is only needed for French and Chinese subtitle output.
 
 from __future__ import annotations
 
-from .config import NLLB_LANG, TRANSLATION_MODEL
+from .config import MODEL_DOWNLOAD_HINT, NLLB_LANG, TRANSLATION_MODEL
 from .transcribe import Segment
 
 _PIPE = None
@@ -27,7 +27,12 @@ def _pipeline():
             device = 0 if torch.cuda.is_available() else -1
         except ImportError:
             device = -1
-        _PIPE = pipeline("translation", model=TRANSLATION_MODEL, device=device)
+        try:
+            _PIPE = pipeline("translation", model=TRANSLATION_MODEL, device=device)
+        except Exception as e:
+            raise RuntimeError(
+                f"could not load {TRANSLATION_MODEL}: {e} — {MODEL_DOWNLOAD_HINT}"
+            ) from e
     return _PIPE
 
 

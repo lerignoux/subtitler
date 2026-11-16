@@ -98,6 +98,19 @@ def test_cpu_failure_is_not_swallowed(tmp_path, monkeypatch):
     assert built == ["cpu"]
 
 
+def test_whisper_weight_download_failure_is_explained(tmp_path, monkeypatch):
+    class FakeWhisper:
+        def __init__(self, *args, **kwargs):
+            raise OSError("[Errno -2] Cannot connect to huggingface.co")
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=FakeWhisper))
+    monkeypatch.setattr(transcribe, "detect_device", lambda: ("cpu", "int8"))
+
+    with pytest.raises(RuntimeError, match="Systran/faster-whisper-small") as exc:
+        transcribe.transcribe(tmp_path / "a.wav", model_size="small")
+    assert "HTTP_PROXY" in str(exc.value)
+
+
 def test_requirements_pin_av_inside_the_faster_whisper_window():
     """faster-whisper 1.2 calls av.open(metadata_errors=...): added in av 12.3, removed in av 19."""
     pin = re.search(r"^av>=([\d.]+)(?:,<([\d.]+))?", (ROOT / "requirements.txt").read_text(), re.M)

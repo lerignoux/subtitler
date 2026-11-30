@@ -24,11 +24,13 @@ AUDIO_LANGS = ["auto", "fr", "zh", "en", "ja", "es"]
 # Subtitle output languages
 SUB_LANGS = ["fr", "zh", "en"]
 
-# NLLB locale codes for translation
+# NLLB locale codes for translation (they must exist in the model vocabulary:
+# an unknown one is tokenized as <unk> and the model translates from the wrong
+# language instead of failing)
 NLLB_LANG = {
     "en": "eng_Latn",
     "fr": "fra_Latn",
-    "zh": "zhs_Hans",
+    "zh": "zho_Hans",
     "ja": "jpn_Jpan",
     "es": "spa_Latn",
 }

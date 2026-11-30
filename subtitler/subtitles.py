@@ -18,37 +18,77 @@ def _ts(seconds: float, sep: str) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}{sep}{ms:03d}"
 
 
+CJK = re.compile(r"[\u3400-\u9fff\u3040-\u30ff]")
+
+
+def _clean(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _pack(text: str, limit: int) -> list[str]:
+    """Split into chunks of at most `limit` characters, on word boundaries (CJK on characters)."""
+    if CJK.search(text):
+        return [text[i:i + limit] for i in range(0, len(text), limit)]
+
+    chunks, cur = [], ""
+    for w in text.split():
+        if cur and len(cur) + len(w) + 1 > limit:
+            chunks.append(cur)
+            cur = w
+        else:
+            cur = f"{cur} {w}".strip()
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
 def wrap(text: str, max_chars: int = MAX_CHARS_PER_LINE) -> str:
-    """Wrap a caption into at most 2 lines (CJK wraps by character count)."""
-    text = re.sub(r"\s+", " ", text).strip()
+    """Wrap a caption into 2 lines (CJK wraps by character count)."""
+    text = _clean(text)
     if len(text) <= max_chars:
         return text
 
-    if re.search(r"[\u3400-\u9fff\u3040-\u30ff]", text):
+    if CJK.search(text):
         mid = len(text) // 2
         return text[:mid] + "\n" + text[mid:]
 
-    words, lines, cur = text.split(), [], ""
-    for w in words:
-        if len(cur) + len(w) + 1 <= max_chars:
-            cur = f"{cur} {w}".strip()
-        else:
-            lines.append(cur)
-            cur = w
-    if cur:
-        lines.append(cur)
-    return "\n".join(lines[-2:] if len(lines) > 2 else lines)
+    return "\n".join(_pack(text, max_chars))
+
+
+def split_long(segments: list[Segment], max_chars: int = MAX_CHARS_PER_LINE) -> list[Segment]:
+    """A caption too long for 2 lines becomes several cues, time shared by character count.
+
+    Truncating it instead loses words, and translation makes long captions common
+    (french runs ~20% longer than english).
+    """
+    out = []
+    for s in segments:
+        text = _clean(s.text)
+        lines = _pack(text, max_chars)
+        if len(lines) <= 2:
+            out.append(Segment(s.start, s.end, text))
+            continue
+
+        sep = "" if CJK.search(text) else " "
+        groups = [sep.join(lines[i:i + 2]) for i in range(0, len(lines), 2)]
+        total, span, start = sum(len(g) for g in groups), s.end - s.start, s.start
+        for i, group in enumerate(groups):
+            end = s.end if i == len(groups) - 1 else start + span * len(group) / total
+            out.append(Segment(start, end, group))
+            start = end
+    return out
 
 
 def to_srt(segments: list[Segment]) -> str:
     blocks = []
-    for i, s in enumerate(segments, 1):
+    for i, s in enumerate(split_long(segments), 1):
         blocks.append(f"{i}\n{_ts(s.start, ',')} --> {_ts(s.end, ',')}\n{wrap(s.text)}\n")
     return "\n".join(blocks)
 
 
 def to_vtt(segments: list[Segment]) -> str:
-    blocks = [f"{_ts(s.start, '.')} --> {_ts(s.end, '.')}\n{wrap(s.text)}" for s in segments]
+    blocks = [f"{_ts(s.start, '.')} --> {_ts(s.end, '.')}\n{wrap(s.text)}"
+              for s in split_long(segments)]
     return "WEBVTT\n\n" + "\n\n".join(blocks) + "\n"
 
 

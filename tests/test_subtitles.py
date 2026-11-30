@@ -43,11 +43,11 @@ def test_wrap_collapses_whitespace():
     assert sub.wrap("a   b\n  c") == "a b c"
 
 
-def test_wrap_at_most_two_lines_within_width():
-    out = sub.wrap(" ".join(["word"] * 30), max_chars=42)
-    lines = out.split("\n")
-    assert len(lines) <= 2
-    assert all(len(line) <= 42 for line in lines)
+def test_wrap_keeps_every_word():
+    text = " ".join(["word"] * 30)
+    out = sub.wrap(text, max_chars=42)
+    assert out.split() == text.split(), "a caption must never lose text"
+    assert all(len(line) <= 42 for line in out.split("\n"))
 
 
 def test_wrap_cjk_breaks_by_character():
@@ -55,6 +55,38 @@ def test_wrap_cjk_breaks_by_character():
     lines = out.split("\n")
     assert len(lines) == 2
     assert "".join(lines) == "中" * 60
+
+
+def test_short_caption_is_one_cue():
+    assert sub.split_long([Segment(0.0, 4.0, "a b c")]) == [Segment(0.0, 4.0, "a b c")]
+
+
+def test_long_caption_splits_into_cues_that_stay_within_width():
+    text = " ".join(["word"] * 30)          # 149 chars, more than 2 lines of 42
+    cues = sub.split_long([Segment(0.0, 10.0, text)], max_chars=42)
+
+    assert len(cues) > 1
+    assert " ".join(c.text for c in cues) == text, "nothing may be dropped"
+    assert cues[0].start == 0.0 and cues[-1].end == 10.0
+    assert all(c.start <= c.end for c in cues)
+    for cue in cues:
+        lines = sub.wrap(cue.text, max_chars=42).split("\n")
+        assert len(lines) <= 2
+        assert all(len(line) <= 42 for line in lines)
+
+
+def test_long_cjk_caption_splits_without_adding_spaces():
+    text = "中" * 100
+    cues = sub.split_long([Segment(0.0, 10.0, text)])
+    assert "".join(c.text for c in cues) == text
+    assert all(len(line) <= 42 for c in cues for line in sub.wrap(c.text).split("\n"))
+
+
+def test_srt_splits_long_captions_and_renumbers():
+    srt = sub.to_srt([Segment(0.0, 10.0, " ".join(["word"] * 30))])
+    blocks = srt.strip().split("\n\n")
+    assert [b.splitlines()[0] for b in blocks] == [str(i) for i in range(1, len(blocks) + 1)]
+    assert " ".join(" ".join(b.splitlines()[2:]) for b in blocks).split() == ["word"] * 30
 
 
 def test_json_carries_metadata_and_segments():

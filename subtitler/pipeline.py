@@ -11,7 +11,7 @@ from . import subtitles as sub_mod
 from . import translate as tr_mod
 from .config import DEFAULT_MODEL
 from .media import extract_audio, mux_subtitles, probe, subtitle_output_ext
-from .transcribe import Transcript, model_is_cached, transcribe
+from .transcribe import Transcript, model_is_cached, release as release_stt, transcribe
 
 
 @dataclass
@@ -50,11 +50,13 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
         formats: list[str] | None = None, burn_in: bool = False, mux: bool = False,
         device: str | None = None, compute_type: str | None = None,
         beam_size: int = 5, vad: bool = True, keep_audio: bool = False,
+        translate_model: str | None = None, translate_context: int | None = None,
         progress=None, stage=None) -> Result:
     """source -> wav -> whisper -> (optional translate) -> srt/vtt/json -> (optional burn).
 
     sub_lang: None = same language as the audio. 'en' uses whisper's own translate
-    task; 'fr'/'zh' go through NLLB.
+    task; 'fr'/'zh' go through the chat translator, which can be pointed at another
+    model (--mt-model) for the price of a download.
     """
     t0 = time.time()
     stage = stage or (lambda msg: None)
@@ -91,12 +93,18 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
     target = sub_lang or detected
     segments = tr.segments
 
+    def translate(detected: str, target: str) -> list:
+        if translate_model or translate_context is not None:
+            tr_mod.configure(translate_model, translate_context)
+        # the translator needs the GPU for itself (Qwen3-4B + large-v3 > 12GB)
+        release_stt()
+        stage(f"translating {detected} -> {target}")
+        return tr_mod.translate(segments, detected, target)
+
     if target == "en" and whisper_task == "transcribe" and detected != "en":
-        stage(f"translating {detected} -> {target}")
-        segments = tr_mod.translate(segments, detected, "en")
+        segments = translate(detected, target)
     elif target in ("fr", "zh") and target != detected:
-        stage(f"translating {detected} -> {target}")
-        segments = tr_mod.translate(segments, detected, target)
+        segments = translate(detected, target)
 
     tr.segments = segments
     suffix = f".{target}" if target != detected else ""

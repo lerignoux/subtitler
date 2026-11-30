@@ -1,7 +1,7 @@
-# optional: only needed for French / Chinese subtitle output (--sub-lang fr|zh)
-# transformers 5 removed the "translation" pipeline, so subtitler/translate.py drives NLLB
-# directly (AutoModelForSeq2SeqLM + forced_bos_token_id). The major version is pinned: an
-# unpinned ">=4" installs 5.x anyway, and a src_lang= kwarg is ignored by the tokenizer in
-# both 4 and 5 (the source language is tokenizer state, not a call argument).
-transformers>=5,<6
+# optional: only needed for fr / zh subtitle output (--sub-lang fr|zh)
+# The translator is a chat model, not an NMT model: each cue is translated with the
+# cues around it as context (MT_MODEL / MT_CONTEXT_CUES in subtitler/config.py).
+# translate.py works on transformers 4.57 (the pin qwen-asr forces on the qwen3-asr
+# branch) and on 5.x, so there is no upper pin here.
+transformers>=4.57
 torch>=2.3

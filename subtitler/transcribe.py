@@ -66,6 +66,21 @@ def load_model(model_size: str = DEFAULT_MODEL, device: str | None = None,
     return model, device, compute_type, note
 
 
+def release():
+    # Drop the cached STT model so the translation model can have the GPU: a 4B
+    # chat model plus whisper large-v3 does not fit the 12GB card, so the stages
+    # take turns. Weights stay in the HF cache, so the next job reloads them.
+    _MODEL_CACHE.clear()
+    _DEVICE.clear()
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except ImportError:
+        pass
+
+
 def av_version() -> str:
     try:
         import av

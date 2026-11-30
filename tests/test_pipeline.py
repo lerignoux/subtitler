@@ -73,7 +73,7 @@ def test_run_translates_to_a_different_subtitle_language(sample_video, tmp_path,
     assert res.files["srt"].name == "sample.zh.srt"
 
 
-def test_run_english_target_uses_whisper_translate_not_nllb(sample_video, tmp_path, stubs):
+def test_run_english_target_uses_whisper_translate_not_the_chat_model(sample_video, tmp_path, stubs):
     res = pipeline.run(sample_video, out_dir=tmp_path, model="small",
                        sub_lang="en", formats=["srt"])
     assert stubs["transcribe"]["task"] == "translate"
@@ -84,6 +84,21 @@ def test_run_english_target_uses_whisper_translate_not_nllb(sample_video, tmp_pa
 def test_run_same_language_skips_translation(sample_video, tmp_path, stubs):
     pipeline.run(sample_video, out_dir=tmp_path, model="small", sub_lang="fr")
     assert stubs["translate"] is None
+
+
+def test_stt_weights_are_freed_for_the_translator(sample_video, tmp_path, stubs, monkeypatch):
+    """Qwen3-4B + whisper large-v3 do not share a 12GB card, so the stages take turns."""
+    freed = []
+    monkeypatch.setattr(pipeline, "release_stt", lambda: freed.append(True))
+    pipeline.run(sample_video, out_dir=tmp_path, model="small", sub_lang="zh")
+    assert freed == [True]
+
+
+def test_stt_weights_stay_loaded_when_nothing_translates(sample_video, tmp_path, stubs, monkeypatch):
+    freed = []
+    monkeypatch.setattr(pipeline, "release_stt", lambda: freed.append(True))
+    pipeline.run(sample_video, out_dir=tmp_path, model="small", sub_lang="fr")
+    assert freed == []
 
 
 def test_run_reports_progress(sample_video, tmp_path, stubs):

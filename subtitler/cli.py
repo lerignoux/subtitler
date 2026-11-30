@@ -37,6 +37,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--beam-size", type=int, default=5)
     p.add_argument("--no-vad", action="store_true", help="disable voice activity detection")
     p.add_argument("--keep-audio", action="store_true", help="keep the extracted wav")
+    p.add_argument("--mt-model", default=None, metavar="ID",
+                   help="translator for fr/zh output (default: the model in config.py)")
+    p.add_argument("--mt-context", type=int, default=None, metavar="N",
+                   help="cues before/after each cue that the translator sees (default 2)")
     p.add_argument("--json", action="store_true", help="print the result as JSON")
     return p
 
@@ -123,6 +127,7 @@ def main(argv: list[str] | None = None) -> int:
                     device=args.device, compute_type=args.compute_type,
                     beam_size=args.beam_size, vad=not args.no_vad,
                     keep_audio=args.keep_audio,
+                    translate_model=args.mt_model, translate_context=args.mt_context,
                     progress=None if args.json else _progress,
                     stage=None if args.json else (lambda msg: print(f"  {msg}...")),
                 )

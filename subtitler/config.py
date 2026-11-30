@@ -24,20 +24,17 @@ AUDIO_LANGS = ["auto", "fr", "zh", "en", "ja", "es"]
 # Subtitle output languages
 SUB_LANGS = ["fr", "zh", "en"]
 
-# NLLB locale codes for translation (they must exist in the model vocabulary:
-# an unknown one is tokenized as <unk> and the model translates from the wrong
-# language instead of failing)
-NLLB_LANG = {
-    "en": "eng_Latn",
-    "fr": "fra_Latn",
-    "zh": "zho_Hans",
-    "ja": "jpn_Jpan",
-    "es": "spa_Latn",
-}
+# Translation model: a chat model, not an NMT model, because it is given the
+# cues around each cue (see subtitler/translate.py). ~8GB in bf16.
+MT_MODEL = os.environ.get("SUBTITLER_MT_MODEL") or "Qwen/Qwen3-4B-Instruct-2507"
+MT_CONTEXT_CUES = int(os.environ.get("SUBTITLER_MT_CONTEXT", 2))   # cues before/after
 
-TRANSLATION_MODEL = "facebook/nllb-200-distilled-600M"
+# Prompt language names: the subtitle targets above, plus the audio languages
+# a transcript can arrive in
+LANG_NAMES = {"en": "English", "fr": "French", "zh": "Chinese",
+              "ja": "Japanese", "es": "Spanish"}
 
-# Whisper and NLLB weights are fetched from huggingface on first use, from inside
+# Whisper and translation weights are fetched from huggingface on first use, from inside
 # the container. When that fails the raw error is a connection stack trace, so
 # every model-loading failure ends with this.
 MODEL_DOWNLOAD_HINT = (

@@ -8,7 +8,7 @@ then do the video work **in the browser** with FFmpeg.wasm.
 │ Browser                  │ ──────▶ │ FastAPI + faster-whisper│
 │  FFmpeg.wasm             │ ◀────── │  STT (Whisper, GPU ok)  │
 │   · extract audio        │   srt   │  → SRT / VTT / JSON     │
-│   · add subtitle track   │         │  → translation (NLLB)   │
+│   · add subtitle track   │         │  → translation (Qwen3)  │
 │   · burn into video      │         └────────────────────────┘
 └──────────────────────────┘
    only a 16 kHz mono opus track is uploaded (~360 KB/min)
@@ -35,7 +35,8 @@ in memory) or the wasm core is unavailable; then the file is uploaded as-is when
 the API limit allows it.
 
 Languages: audio `auto / fr / zh / en / ja / es`, subtitles in `fr / zh / en`
-(English targets use Whisper's own translation, fr/zh go through NLLB-200).
+(English targets use Whisper's own translation, fr/zh go through a chat translator,
+`Qwen/Qwen3-4B-Instruct`, which gets the cues around each cue as context.)
 
 ## Run with Docker
 
@@ -70,7 +71,7 @@ its result instead of dying.
 
 ### Network and model weights
 
-Whisper and NLLB weights are downloaded **inside the container** on first use,
+Whisper and translation weights are downloaded **inside the container** on first use,
 into `HF_HOME=/app/models` (mounted from the host by the override file). The
 build proxy does not help there — the running container needs it too:
 
@@ -88,7 +89,7 @@ Or skip the download altogether by fetching on the host into the mounted dir:
 
 ```bash
 HF_HOME=/home/laurent/app/models/huggingface hf download Systran/faster-whisper-large-v3
-HF_HOME=/home/laurent/app/models/huggingface hf download facebook/nllb-200-distilled-600M   # fr/zh output
+HF_HOME=/home/laurent/app/models/huggingface hf download Qwen/Qwen3-4B-Instruct-2507   # fr/zh output
 ```
 
 (`huggingface-cli download` on older huggingface_hub). A failed load now names
@@ -158,5 +159,5 @@ re-encodes the video with no text at all.
 | `open() got an unexpected keyword argument 'metadata_errors'` | faster-whisper 1.2 needs `12.3 <= av < 19` (av 19 removed the kwarg, faster-whisper has no newer release). Rebuild with `--no-cache`; check with `podman-compose exec subtitler python3 -c "import av,faster_whisper;print(av.__version__, faster_whisper.__version__)"` |
 | `WARNING: Invalid HTTP request received` | something is speaking TLS to the plain HTTP port; open `http://127.0.0.1:8765` explicitly, or point your proxy at `proxy_pass http://127.0.0.1:8765;` |
 | `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but the image has no cuBLAS 12. Rebuild with `--build-arg WITH_GPU=1` (default) or mount the host libs; `subtitler info` prints why cuda is off |
-| `could not load facebook/nllb-200-distilled-600M` or a job stuck at 0% "downloading … weights" | the container has no direct internet: runtime proxy in `docker-compose.override.yml` (see Network and model weights) or pre-download into `./models` |
-| `The task translation has been removed from transformers` | an old image built against `transformers>=4.44`, which now pulls 5.x. Rebuild (`docker compose build --no-cache`): the requirement is pinned to `>=5,<6` and `subtitler/translate.py` drives NLLB directly since 5 dropped the translation pipeline |
+| `could not load Qwen/Qwen3-4B-Instruct-2507` or a job stuck at 0% "downloading … weights" | the container has no direct internet: runtime proxy in `docker-compose.override.yml` (see Network and model weights) or pre-download into `./models` |
+| `The task translation has been removed from transformers` | an old image built against `transformers>=4.44`. Rebuild (`docker compose build --no-cache`): the translator is a chat model driven by `subtitler/translate.py`, no `translation` pipeline involved |

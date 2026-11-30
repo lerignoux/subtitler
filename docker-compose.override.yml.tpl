@@ -4,7 +4,7 @@
 # Two proxies, and they are not the same thing:
 #   build args   -> used while the image is built (apt, pip, tools/fetch_wasm.sh)
 #   environment  -> used by the running container, which downloads the whisper and
-#                   NLLB weights from huggingface the first time a job needs them
+#                   Qwen weights from huggingface the first time a job needs them
 services:
   subtitler:
     build:
@@ -16,10 +16,13 @@ services:
         # slim CPU-only image.
         - WITH_GPU=1
     environment:
-      # without these, a fr/zh job dies when it fetches facebook/nllb-200-distilled-600M
+      # without these, a fr/zh job dies when it fetches Qwen/Qwen3-4B-Instruct-2507
       - HTTP_PROXY=http://192.168.2.3:6665
       - HTTPS_PROXY=http://192.168.2.3:6665
       - NO_PROXY=localhost,127.0.0.1
+      # another translator, or a wider context window, without rebuilding:
+      # - SUBTITLER_MT_MODEL=Qwen/Qwen3-1.7B
+      # - SUBTITLER_MT_CONTEXT=4
       # socks5 is fine for curl but python requests needs pysocks, prefer the http one
       # - ALL_PROXY=socks5://192.168.2.3:6666
       - NVIDIA_VISIBLE_DEVICES=all
@@ -27,6 +30,9 @@ services:
       # append :z on Fedora/RHEL so SELinux lets the container write here
       - /home/laurent/app/models/huggingface:/app/models
       - ./jobs:/app/jobs
+      # python-only edits on a branch: skip the rebuild (~5 min), restart the
+      # container instead. Uncomment during development, leave it off for releases.
+      # - ./subtitler:/app/subtitler/subtitler:ro
       # cheaper alternative to WITH_GPU=1 when the host already has CUDA 12:
       # - /usr/lib/x86_64-linux-gnu/libcublas.so.12:/usr/lib/x86_64-linux-gnu/libcublas.so.12:ro
       # - /usr/lib/x86_64-linux-gnu/libcublasLt.so.12:/usr/lib/x86_64-linux-gnu/libcublasLt.so.12:ro

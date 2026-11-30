@@ -38,6 +38,11 @@ Languages: audio `auto / fr / zh / en / ja / es`, subtitles in `fr / zh / en`
 (English targets use Whisper's own translation, fr/zh go through a chat translator,
 `Qwen/Qwen3-4B-Instruct`, which gets the cues around each cue as context.)
 
+The translator is ~8 GB of weights in bf16, so the STT weights are freed before it
+loads — transcription and translation take turns on the GPU. Another model, or a
+wider context window, without a rebuild: `SUBTITLER_MT_MODEL=…`/`SUBTITLER_MT_CONTEXT=…`
+in the override file, or `--mt-model`/`--mt-context` on the CLI.
+
 ## Run with Docker
 
 ```bash

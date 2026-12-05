@@ -31,6 +31,12 @@ SYSTEM = (
 )
 
 
+def model_id() -> str:
+    """Which translator this process would use — /api/health and the job log show it,
+    because "the translation did not change" usually means old code is running."""
+    return _MODEL_ID or MT_MODEL
+
+
 def configure(model: str | None = None, context: int | None = None):
     """Which translator this run uses (--mt-model / --mt-context).
 
@@ -44,10 +50,6 @@ def configure(model: str | None = None, context: int | None = None):
         _TOK = _MODEL = None
     _MODEL_ID = wanted
     _CONTEXT = MT_CONTEXT_CUES if context is None else context
-
-
-def _model_id() -> str:
-    return _MODEL_ID or MT_MODEL
 
 
 def _context() -> int:
@@ -76,10 +78,10 @@ def _load():
         else {"torch_dtype": dtype}
     )
     try:
-        _TOK = AutoTokenizer.from_pretrained(_model_id())
-        _MODEL = AutoModelForCausalLM.from_pretrained(_model_id(), **kw).to(device).eval()
+        _TOK = AutoTokenizer.from_pretrained(model_id())
+        _MODEL = AutoModelForCausalLM.from_pretrained(model_id(), **kw).to(device).eval()
     except Exception as e:
-        raise RuntimeError(f"could not load {_model_id()}: {e} — {MODEL_DOWNLOAD_HINT}") from e
+        raise RuntimeError(f"could not load {model_id()}: {e} — {MODEL_DOWNLOAD_HINT}") from e
     return _TOK, _MODEL
 
 
@@ -165,7 +167,7 @@ def translate(segments: list[Segment], src: str, tgt: str) -> list[Segment]:
         text = _generate(messages)
         if not text:
             raise RuntimeError(
-                f"{_model_id()} returned no translation for cue {i + 1} ({seg.text!r})"
+                f"{model_id()} returned no translation for cue {i + 1} ({seg.text!r})"
             )
         out.append(Segment(seg.start, seg.end, text))
     return out

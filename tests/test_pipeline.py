@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 import subtitler.pipeline as pipeline
+from subtitler.config import MT_MODEL
 from subtitler.transcribe import Segment, Transcript, model_is_cached
 from subtitler.media import extract_audio, probe
 from tests.conftest import needs_ffmpeg
@@ -187,3 +188,21 @@ def test_run_accepts_the_compressed_audio_upload(opus_upload, tmp_path, stubs):
     assert info["has_video"] is False
     assert info["raw"]["streams"][0]["sample_rate"] == "16000"
     assert res.files["srt"].exists()
+
+
+def test_the_job_log_names_the_translator_it_used(sample_video, tmp_path, stubs):
+    """A bad translation and a stale image look the same in the output; the job log
+    is what tells them apart."""
+    seen = []
+    pipeline.run(sample_video, out_dir=tmp_path, model="small", sub_lang="zh",
+                 stage=seen.append)
+    assert [m for m in seen if m.startswith("translating") and MT_MODEL in m] == [
+        f"translating fr -> zh with {MT_MODEL}"]
+
+
+def test_a_job_that_asks_for_nothing_uses_the_default_translator(sample_video, tmp_path, stubs):
+    """--mt-model must not leak into the next job."""
+    pipeline.run(sample_video, out_dir=tmp_path, model="small", sub_lang="zh",
+                 translate_model="Qwen/Qwen3-1.7B")
+    pipeline.run(sample_video, out_dir=tmp_path, model="small", sub_lang="zh")
+    assert pipeline.tr_mod.model_id() == MT_MODEL

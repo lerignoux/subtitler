@@ -16,8 +16,8 @@ from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadF
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .config import (AUDIO_LANGS, DEFAULT_MODEL, MAX_UPLOAD_BYTES, MODELS, SUB_LANGS,
-                     cuda_status, detect_device, font_for)
+from .config import (AUDIO_LANGS, DEFAULT_MODEL, MAX_UPLOAD_BYTES, MODELS, MT_MODEL,
+                     SUB_LANGS, cuda_status, detect_device, font_for)
 from .media import check_tools
 from .pipeline import run
 from .transcribe import model_is_cached
@@ -55,6 +55,7 @@ def health():
             "models": list(MODELS),
             "default_model": DEFAULT_MODEL, "audio_languages": AUDIO_LANGS,
             "subtitle_languages": SUB_LANGS,
+            "translator": MT_MODEL,
             "wasm": WASM_CORE.exists(),
             "max_upload": MAX_UPLOAD_BYTES,
             "fonts": {lang: (font_for(lang) or {}).get("family") for lang in SUB_LANGS}}

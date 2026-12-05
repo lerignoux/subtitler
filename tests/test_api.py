@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import subtitler.api as api
+from subtitler.config import MT_MODEL
 from subtitler.pipeline import Result
 
 
@@ -41,6 +42,9 @@ def test_health_reports_device_models_and_wasm(client):
     assert "zh" in body["subtitle_languages"]
     assert isinstance(body["wasm"], bool)
     assert body["ffmpeg"] == {"ok": True, "error": ""}
+    # a container without this key is running the pre-chat-model image: /api/health
+    # is how you tell a stale image from a translation that really did not improve
+    assert body["translator"] == MT_MODEL
 
 
 def test_transcribe_refuses_when_ffmpeg_is_broken(client, monkeypatch):
@@ -54,8 +58,9 @@ def test_transcribe_refuses_when_ffmpeg_is_broken(client, monkeypatch):
 def test_job_message_tracks_progress_and_stages(client):
     api.JOBS["abc123"] = {"status": "running", "progress": 0.0, "message": "queued",
                           "source": "movie.mkv", "started": 0}
-    api._stage_cb("abc123")("translating fr -> zh")
-    assert api.JOBS["abc123"]["message"] == "translating fr -> zh"
+    api._stage_cb("abc123")("translating fr -> zh with Qwen/Qwen3-4B-Instruct-2507")
+    assert api.JOBS["abc123"]["message"] == (
+        "translating fr -> zh with Qwen/Qwen3-4B-Instruct-2507")
     api._progress_cb("abc123")(30.0, 120.0)
     assert api.JOBS["abc123"]["progress"] == 25.0
     assert api.JOBS["abc123"]["message"] == "transcribing 30 / 120 s"

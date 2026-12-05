@@ -94,11 +94,12 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
     segments = tr.segments
 
     def translate(detected: str, target: str) -> list:
-        if translate_model or translate_context is not None:
-            tr_mod.configure(translate_model, translate_context)
+        # always configure: a job that does not ask for a model must not inherit
+        # the one the previous job chose
+        tr_mod.configure(translate_model, translate_context)
         # the translator needs the GPU for itself (Qwen3-4B + large-v3 > 12GB)
         release_stt()
-        stage(f"translating {detected} -> {target}")
+        stage(f"translating {detected} -> {target} with {tr_mod.model_id()}")
         return tr_mod.translate(segments, detected, target)
 
     if target == "en" and whisper_task == "transcribe" and detected != "en":

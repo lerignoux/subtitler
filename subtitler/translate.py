@@ -37,6 +37,22 @@ def model_id() -> str:
     return _MODEL_ID or MT_MODEL
 
 
+def weights_are_cached() -> bool:
+    """True when the translator weights are already in the HF cache.
+
+    A fr/zh job that never downloaded them did not use the translator, which is the
+    difference between "the model is bad" and "the image is stale".
+    """
+    try:
+        from huggingface_hub import scan_cache_dir
+    except ImportError:
+        return False
+    try:
+        return any(r.repo_id == model_id() for r in scan_cache_dir().repos)
+    except Exception:
+        return False
+
+
 def configure(model: str | None = None, context: int | None = None):
     """Which translator this run uses (--mt-model / --mt-context).
 

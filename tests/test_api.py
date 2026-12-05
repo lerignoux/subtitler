@@ -42,9 +42,11 @@ def test_health_reports_device_models_and_wasm(client):
     assert "zh" in body["subtitle_languages"]
     assert isinstance(body["wasm"], bool)
     assert body["ffmpeg"] == {"ok": True, "error": ""}
-    # a container without this key is running the pre-chat-model image: /api/health
+    # a container without these keys is running the pre-chat-model image: /api/health
     # is how you tell a stale image from a translation that really did not improve
     assert body["translator"] == MT_MODEL
+    assert isinstance(body["translator_cached"], bool)
+    assert body["source"].endswith("/subtitler")
 
 
 def test_transcribe_refuses_when_ffmpeg_is_broken(client, monkeypatch):

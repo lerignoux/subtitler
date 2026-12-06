@@ -51,18 +51,26 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
         device: str | None = None, compute_type: str | None = None,
         beam_size: int = 5, vad: bool = True, keep_audio: bool = False,
         translate_model: str | None = None, translate_context: int | None = None,
+        translate_server: str | None = None,
         progress=None, stage=None) -> Result:
     """source -> wav -> whisper -> (optional translate) -> srt/vtt/json -> (optional burn).
 
-    sub_lang: None = same language as the audio. 'en' uses whisper's own translate
-    task; 'fr'/'zh' go through the chat translator, which can be pointed at another
-    model (--mt-model) for the price of a download.
+    sub_lang: None = same language as the audio. Without a translator of our own
+    English output uses whisper's own translate task, which is an ASR shortcut and
+    not machine translation; a translator we configure (in-process --mt-model, or
+    served with --mt-server / SUBTITLER_MT_SERVER) does every target, English
+    included.
     """
     t0 = time.time()
     stage = stage or (lambda msg: None)
     source = Path(source).expanduser().resolve()
     if not source.exists():
         raise FileNotFoundError(source)
+
+    # always configure: a job that does not ask for a translator must not inherit
+    # the one the job before it chose
+    tr_mod.configure(translate_model, translate_context, translate_server)
+    served = tr_mod.is_served()
 
     out_dir = Path(out_dir or source.parent).resolve()
     formats = formats or ["srt"]
@@ -77,7 +85,7 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
 
     # English subtitles: let whisper translate directly (better than post-translation)
     whisper_task = "transcribe"
-    if sub_lang == "en" and audio_lang not in ("en",):
+    if sub_lang == "en" and audio_lang not in ("en",) and not served:
         whisper_task = "translate"
 
     stage(f"loading {model} + transcribing"
@@ -94,17 +102,14 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
     segments = tr.segments
 
     def translate(detected: str, target: str) -> list:
-        # always configure: a job that does not ask for a model must not inherit
-        # the one the previous job chose
-        tr_mod.configure(translate_model, translate_context)
-        # the translator needs the GPU for itself (Qwen3-4B + large-v3 > 12GB)
-        release_stt()
+        # the in-process translator needs the GPU for itself (Qwen3-4B + large-v3
+        # > 12GB); a served one does not touch it, so whisper stays loaded
+        if not served:
+            release_stt()
         stage(f"translating {detected} -> {target} with {tr_mod.model_id()}")
         return tr_mod.translate(segments, detected, target)
 
-    if target == "en" and whisper_task == "transcribe" and detected != "en":
-        segments = translate(detected, target)
-    elif target in ("fr", "zh") and target != detected:
+    if target != detected and whisper_task == "transcribe":
         segments = translate(detected, target)
 
     tr.segments = segments

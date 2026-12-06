@@ -23,6 +23,8 @@ services:
       # another translator, or a wider context window, without rebuilding:
       # - SUBTITLER_MT_MODEL=Qwen/Qwen3-1.7B
       # - SUBTITLER_MT_CONTEXT=4
+      # ... or a translator too big for this container's GPU, answered by another
+      # container: see docker-compose.mt.yml (SUBTITLER_MT_SERVER=http://hy-mt3:8080)
       # socks5 is fine for curl but python requests needs pysocks, prefer the http one
       # - ALL_PROXY=socks5://192.168.2.3:6666
       - NVIDIA_VISIBLE_DEVICES=all

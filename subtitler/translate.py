@@ -1,48 +1,99 @@
-"""Translate cues into fr / zh with a chat model, using the neighbouring cues.
+"""Translate cues into fr / zh / en, cue by cue, with the neighbouring cues.
 
 NLLB was dropped: it translated every cue as an isolated fragment, with no audio
 and no surrounding lines, and 600M parameters is not enough for conversational
 speech — on a Chinese interview it wrote "Envie de voir" for 英伟达 (Nvidia)
-because it read the syllables instead of the word. A chat model is given the two
-cues before and after each line, which is what fixes word choice, ellipsis and
-the speaker's register.
+because it read the syllables instead of the word. Every cue now comes with the
+cues before and after it, which is what fixes word choice, ellipsis and the
+speaker's register.
 
-transformers 4.57 (the pin `qwen-asr` forces on the qwen3-asr branch) calls the
-dtype argument `torch_dtype`, transformers 5 calls it `dtype`, so the load is
-written for both instead of pinning one of them.
+Two ways to reach the translator, sharing everything but the loading:
+
+* in-process: transformers + torch, weights in this container (Qwen3-4B, ~8GB
+  in bf16). Nothing else to run, but the image carries torch and the weights
+  want the GPU that Whisper is using.
+* served: `SUBTITLER_MT_SERVER` points at any OpenAI-compatible
+  `/v1/chat/completions` (llama.cpp's llama-server, vLLM, SGLang). The weights
+  live in another process or another machine, so the model can be much bigger
+  than this container's GPU. That is how tencent/Hy-MT3-30B-A3B — a model built
+  for translation, 102 languages, 3B active parameters — translates here.
+
+The served prompt is Hy-MT3's own task instruction, verbatim: it is the wording
+the model was trained on, and paraphrasing it makes the smaller sizes translate
+the whole prompt instead of the one cue.
 """
 
 from __future__ import annotations
 
 import inspect
+import json
+import re
+import urllib.error
+import urllib.request
 
-from .config import LANG_NAMES, MODEL_DOWNLOAD_HINT, MT_CONTEXT_CUES, MT_MODEL
+from .config import (
+    LANG_NAMES,
+    MODEL_DOWNLOAD_HINT,
+    MT_CONTEXT_CUES,
+    MT_MODEL,
+    MT_SERVER,
+    MT_SERVER_HINT,
+    MT_TEMPERATURE,
+)
 from .transcribe import Segment
 
 _TOK = None
 _MODEL = None
 _MODEL_ID = None               # configure()d model, None = config default
 _CONTEXT = None                # configure()d context window, None = config default
+_SERVER = MT_SERVER            # configure()d endpoint, "" = the in-process model
+_SERVER_NAME = None            # name the served translator reports
 
 MAX_NEW_TOKENS = 256          # one cue is at most ~30s of speech
 SYSTEM = (
     "You translate movie subtitles. Answer with the translation of the last line "
     "only: no notes, no alternatives, no quotes around it."
 )
+# tencent/Hy-MT3's documented instructions: the "Default Translation" one with no
+# neighbouring cues, the "Background Information" one with them.
+DEFAULT_MT = ("Translate the following text into `{lang}`. Note that you should only "
+              "output the translated result without any additional explanation:")
+MT_WITH_CONTEXT = ("Please translate the following text into `{lang}`, taking the provided "
+                   "background information into consideration.")
+# A served translator that loses the plot rewrites its own prompt, answers for its
+# neighbours, or wraps the cue in markdown. All of those carry the prompt's words.
+LEAKY = re.compile(r"\b(background|context\w*|traduction|traduis\w*|translation|"
+                   r"consigne|source text|texte source)\b", re.I)
+# ... and only at the start of the reply: "la traduction" is a French word too.
+LEAD = re.compile(r"^\W{0,6}(background|context\w*|traduction|traduis\w*|translation|"
+                  r"consigne|voici|here|note que)", re.I)
+# "En français :" / "Traduction en français :" — the instruction, echoed
+ECHO_LABEL = re.compile(r"^\s*\*{0,2}[^:\n]{0,40}\*{0,2}\s*[:：]\s*")
 
 
 def model_id() -> str:
     """Which translator this process would use — /api/health and the job log show it,
     because "the translation did not change" usually means old code is running."""
-    return _MODEL_ID or MT_MODEL
+    return _served_name() if _SERVER else (_MODEL_ID or MT_MODEL)
 
 
-def weights_are_cached() -> bool:
-    """True when the translator weights are already in the HF cache.
+def is_served() -> bool:
+    """True when the translator answers in another process: nothing to load here,
+    and its weights are not this container's problem."""
+    return bool(_SERVER)
 
-    A fr/zh job that never downloaded them did not use the translator, which is the
-    difference between "the model is bad" and "the image is stale".
-    """
+
+def ready() -> bool:
+    """Can the translator be reached? The served one answers /health, the
+    in-process one needs its weights in the HF cache — a fr/zh job that never
+    downloaded them did not use the translator, which is the difference between
+    "the model is bad" and "the image is stale"."""
+    if _SERVER:
+        try:
+            _get(f"{_SERVER}/health", timeout=5)
+            return True
+        except Exception:
+            return False
     try:
         from huggingface_hub import scan_cache_dir
     except ImportError:
@@ -53,17 +104,21 @@ def weights_are_cached() -> bool:
         return False
 
 
-def configure(model: str | None = None, context: int | None = None):
-    """Which translator this run uses (--mt-model / --mt-context).
+def configure(model: str | None = None, context: int | None = None,
+              server: str | None = None):
+    """Which translator this run uses (--mt-model / --mt-context / --mt-server).
 
     None means "the config default", so a job that does not ask is not affected by
-    the job before it. Switching model drops the loaded weights: only one
+    the job before it. Switching translator drops the loaded weights: only one
     translator is ever resident.
     """
-    global _MODEL_ID, _CONTEXT, _TOK, _MODEL
-    wanted = model or MT_MODEL
-    if wanted != _MODEL_ID:
+    global _MODEL_ID, _CONTEXT, _TOK, _MODEL, _SERVER, _SERVER_NAME
+    url = server if server is not None else _SERVER
+    wanted = model or (None if url else MT_MODEL)
+    if url != _SERVER or (wanted or None) != (_MODEL_ID or None):
         _TOK = _MODEL = None
+        _SERVER_NAME = None
+    _SERVER = url
     _MODEL_ID = wanted
     _CONTEXT = MT_CONTEXT_CUES if context is None else context
 
@@ -120,13 +175,18 @@ def _language(code: str) -> str:
     return LANG_NAMES.get(code, f"{code} (ISO 639-1)")
 
 
+def _neighbours(segments: list[Segment], i: int) -> tuple[list[str], list[str]]:
+    """The cues before and after cue i, in the order they were spoken."""
+    n = _context()
+    before = [segments[j].text.strip() for j in range(max(0, i - n), i)]
+    after = [segments[j].text.strip()
+             for j in range(i + 1, min(len(segments), i + n + 1))]
+    return before, after
+
+
 def prompt(segments: list[Segment], i: int, src: str, tgt: str) -> str:
     """One cue, wrapped in the cues around it so the context is not guessed."""
-    before = [segments[j].text.strip()
-              for j in range(max(0, i - _context()), i)]
-    after = [segments[j].text.strip()
-             for j in range(i + 1, min(len(segments), i + _context() + 1))]
-
+    before, after = _neighbours(segments, i)
     parts = [f"The subtitles are {_language(src)} subtitles.",
              f"Translate the last line into {LANG_NAMES[tgt]}.",
              "Keep names, numbers and register as they are."]
@@ -139,6 +199,104 @@ def prompt(segments: list[Segment], i: int, src: str, tgt: str) -> str:
     parts.append("Now translate:")
     parts.append(segments[i].text.strip())
     return "\n".join(parts)
+
+
+def served_prompt(segments: list[Segment], i: int, src: str, tgt: str) -> str:
+    """The same cue for a translator served by another process.
+
+    Hy-MT3 names the target language and nothing else: it knows 102 languages and
+    reads the source out of the text, so the audio language never appears in the
+    prompt. Saying it out loud ("the subtitles are in Chinese") made the smaller
+    sizes echo the prompt back instead of translating.
+
+    The neighbours go in as one line of background, not as the markdown block in the
+    model card: the same words, laid out as `*[Background Information]* … lines …
+    *[Source Text]* … line`, made the 1.8B translate the whole block over and over.
+    Wrapping the cue in quotes is worse still — the card's "retain delimiters" is
+    literal, and the quotes end up in the cue.
+    """
+    before, after = _neighbours(segments, i)
+    cue = segments[i].text.strip()
+    lang = LANG_NAMES[tgt]
+    if not (before or after):
+        return DEFAULT_MT.format(lang=lang) + "\n\n" + cue
+    return ("Background information: " + " ".join(before + after) + "\n\n"
+            + MT_WITH_CONTEXT.format(lang=lang) + "\n\n" + cue)
+
+
+def served_default(tgt: str) -> str:
+    """The smallest prompt there is: what a cue that came out wrong is retried with."""
+    return DEFAULT_MT.format(lang=LANG_NAMES[tgt])
+
+
+def _get(url: str, timeout: float = 300) -> dict:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return json.loads(resp.read())
+    except (urllib.error.URLError, ValueError) as e:
+        raise RuntimeError(f"{url} -> {e} — {MT_SERVER_HINT}") from e
+
+
+def _post(url: str, payload: dict, timeout: float = 300) -> dict:
+    req = urllib.request.Request(
+        url, data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:200]
+        raise RuntimeError(f"{url} -> {e.code}: {detail} — {MT_SERVER_HINT}") from e
+    except (urllib.error.URLError, ValueError) as e:
+        raise RuntimeError(f"{url} -> {e} — {MT_SERVER_HINT}") from e
+
+
+def _served_name() -> str:
+    """What the served translator calls itself (/v1/models), so /api/health and the
+    job log say Hy-MT3-30B-A3B rather than a URL. The URL when it will not say."""
+    global _SERVER_NAME
+    if _SERVER_NAME is None:
+        try:
+            _SERVER_NAME = (_get(f"{_SERVER}/v1/models", timeout=5)["data"][0]["id"]
+                            .rsplit("/")[-1])
+        except Exception:
+            _SERVER_NAME = ""
+    return _SERVER_NAME or _SERVER
+
+
+def _clean(reply: str, lang: str | None = None) -> str:
+    """One line, no wrapping: a cue is one cue. The asterisks matter because the
+    served model sometimes echoes the markdown of its own template, and so does a
+    translated copy of the instruction ("En français :")."""
+    reply = " ".join(reply.split()).strip().strip("*\"'")
+    head, sep, tail = reply.partition(":")
+    if sep and len(head) <= 40 and (LEAKY.search(head)
+                                    or (lang and lang.lower() in head.lower())):
+        reply = tail.strip().strip("*\"'")
+    return reply
+
+
+def _leaked(reply: str, cue: str) -> bool:
+    """Did the translator answer this cue, or re-write its way through it?
+
+    markdown (the template echoing through), more than one line (it answered for the
+    neighbours too), the prompt's own words, and an answer far longer than the cue
+    could be are the four shapes this model degrades into. Any of them is worth a
+    second attempt: the retry costs 0.8s, a subtitle line of instructions costs the
+    whole file's credibility.
+    """
+    return ("*" in reply or "\n" in reply or bool(LEAD.search(reply))
+            or len(reply) > 4.5 * len(cue) + 40)
+
+
+def _chat(prompt_text: str, lang: str | None = None) -> str:
+    body = {
+        "model": _MODEL_ID or _served_name(),
+        "messages": [{"role": "user", "content": prompt_text}],
+        "temperature": MT_TEMPERATURE,
+        "max_tokens": MAX_NEW_TOKENS,
+    }
+    return _clean(_post(f"{_SERVER}/v1/chat/completions", body)["choices"][0]["message"]["content"], lang)
 
 
 def _generate(messages: list[dict]) -> str:
@@ -155,8 +313,7 @@ def _generate(messages: list[dict]) -> str:
             pad_token_id=tok.eos_token_id,
         )
     new_tokens = out[0][inputs["input_ids"].shape[1]:]
-    reply = tok.decode(new_tokens, skip_special_tokens=True)
-    return " ".join(reply.split()).strip().strip('"')
+    return _clean(tok.decode(new_tokens, skip_special_tokens=True))
 
 
 def translate(segments: list[Segment], src: str, tgt: str) -> list[Segment]:
@@ -176,14 +333,34 @@ def translate(segments: list[Segment], src: str, tgt: str) -> list[Segment]:
         if not seg.text.strip():
             out.append(seg)
             continue
-        messages = [
-            {"role": "system", "content": SYSTEM},
-            {"role": "user", "content": prompt(segments, i, src, tgt)},
-        ]
-        text = _generate(messages)
+        if is_served():
+            text = _served_cue(segments, i, src, tgt)
+        else:
+            text = _generate([
+                {"role": "system", "content": SYSTEM},
+                {"role": "user", "content": prompt(segments, i, src, tgt)},
+            ])
         if not text:
             raise RuntimeError(
                 f"{model_id()} returned no translation for cue {i + 1} ({seg.text!r})"
             )
         out.append(Segment(seg.start, seg.end, text))
     return out
+
+
+def _served_cue(segments: list[Segment], i: int, src: str, tgt: str) -> str:
+    """One cue from a translator in another process.
+
+    The background shape that makes word choice and register work is also the shape
+    the smaller sizes (1.8B, and probably 3B active parameters) lose the plot on: the
+    answer comes back translating the neighbours, or the instruction, or both. So the
+    cue goes back on its own, with no context at all, when that happens — the one
+    prompt every size obeys — and the shorter of the two answers wins.
+    """
+    cue = segments[i].text.strip()
+    lang = LANG_NAMES[tgt]
+    reply = _chat(served_prompt(segments, i, src, tgt), lang)
+    if not _leaked(reply, cue):
+        return reply
+    retry = _chat(served_default(tgt) + "\n\n" + cue, lang)
+    return retry if not _leaked(retry, cue) or len(retry) < len(reply) else reply

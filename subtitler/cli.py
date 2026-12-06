@@ -6,7 +6,10 @@ import argparse
 import sys
 from pathlib import Path
 
-from .config import AUDIO_LANGS, DEFAULT_MODEL, MODELS, SUB_LANGS, cuda_status, detect_device
+from .config import (AUDIO_LANGS, DEFAULT_MODEL, MODELS, SUB_LANGS, cuda_status,
+                     detect_device)
+from .translate import is_served, ready as translator_ready
+from .translate import model_id as translator_id
 
 SUBCOMMANDS = {"serve", "info"}
 
@@ -38,7 +41,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-vad", action="store_true", help="disable voice activity detection")
     p.add_argument("--keep-audio", action="store_true", help="keep the extracted wav")
     p.add_argument("--mt-model", default=None, metavar="ID",
-                   help="translator for fr/zh output (default: the model in config.py)")
+                   help="translator for non-verbatim output (default: the model in config.py)")
+    p.add_argument("--mt-server", default=None, metavar="URL",
+                   help="translate with a model served elsewhere: an OpenAI-compatible "
+                        "endpoint (llama.cpp's llama-server, vLLM) serving e.g. Hy-MT3")
     p.add_argument("--mt-context", type=int, default=None, metavar="N",
                    help="cues before/after each cue that the translator sees (default 2)")
     p.add_argument("--json", action="store_true", help="print the result as JSON")
@@ -81,6 +87,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if argv and argv[0] == "info":
         dev, ct = detect_device()
+        translator_state = ("served and reachable" if is_served() and translator_ready()
+                            else "served, not reachable" if is_served()
+                            else "weights cached" if translator_ready()
+                            else "weights not downloaded")
         print(f"device: {dev}/{ct}")
         gpu_ok, gpu_reason = cuda_status()
         if not gpu_ok:
@@ -90,6 +100,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {name:<16} {note}")
         print(f"audio languages: {', '.join(AUDIO_LANGS)}")
         print(f"subtitle languages: {', '.join(SUB_LANGS)}")
+        print(f"translator: {translator_id()} ({translator_state})")
         return 0
 
     args = build_parser().parse_args(argv)
@@ -128,6 +139,7 @@ def main(argv: list[str] | None = None) -> int:
                     beam_size=args.beam_size, vad=not args.no_vad,
                     keep_audio=args.keep_audio,
                     translate_model=args.mt_model, translate_context=args.mt_context,
+                    translate_server=args.mt_server,
                     progress=None if args.json else _progress,
                     stage=None if args.json else (lambda msg: print(f"  {msg}...")),
                 )

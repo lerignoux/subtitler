@@ -1,0 +1,54 @@
+# Serve Hy-MT3 from llama.cpp instead of loading a translator into the app
+# container. The 30B-A3B is 19.5 GB of weights: too big for the GPU that Whisper
+# is using, and its own process does not care which machine it is on.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.mt.yml up -d
+#   docker compose logs -f hy-mt3                    # wait for "listening on"
+#   docker compose exec subtitler python -m subtitler.cli info
+#
+# `info` must say "Hy-MT3-30B-A3B-Q4_K_M.gguf (served and reachable)". If it still
+# says Qwen, the app container never saw SUBTITLER_MT_SERVER.
+#
+# One download, on the host:
+#   hf download tencent/Hy-MT3-30B-A3B-GGUF Hy-MT3-30B-A3B-Q4_K_M.gguf \
+#       --local-dir ./models/hy-mt3
+# RAM: 19.5 GB for Q4_K_M. Not enough? tencent/Hy-MT3-7B-GGUF Q4_K_M wants 5.1 GB
+# and still beats an in-process Qwen at translation; the 30B IQ2 build wants 13 GB
+# but loses words, so prefer the 7B to a 30B built to fit.
+services:
+  subtitler:
+    environment:
+      - SUBTITLER_MT_SERVER=http://hy-mt3:8080
+      # SUBTITLER_MT_MODEL needs no mention: with a server configured, the
+      # in-process translator is never loaded and its weights never downloaded
+
+  hy-mt3:
+    # llama.cpp needs a build that knows the hy_v3 architecture (any release from
+    # 2025-11 on). Pin the tag you tested; `llama-server --version` in the logs of
+    # this service prints it.
+    image: ghcr.io/ggml-org/llama.cpp:server-b13016
+    command:
+      - llama-server
+      - -m
+      - /models/Hy-MT3-30B-A3B-Q4_K_M.gguf
+      - --jinja        # the chat template comes from the model, do not replace it
+      - -c
+      - "8192"         # one cue plus the cues around it
+      - -np
+      - "2"
+      - -t
+      - "8"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+    volumes:
+      - ./models/hy-mt3:/models:ro
+    shm_size: 8gb
+    mem_reservation: 24g
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30

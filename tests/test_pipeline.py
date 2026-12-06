@@ -206,3 +206,36 @@ def test_a_job_that_asks_for_nothing_uses_the_default_translator(sample_video, t
                  translate_model="Qwen/Qwen3-1.7B")
     pipeline.run(sample_video, out_dir=tmp_path, model="small", sub_lang="zh")
     assert pipeline.tr_mod.model_id() == MT_MODEL
+
+
+def test_a_served_translator_translates_english_itself(sample_video, tmp_path, stubs, monkeypatch):
+    """Whisper's `translate` task only ever emits English and is an ASR shortcut,
+    not machine translation. With a real translation model on tap — Hy-MT3 — every
+    target goes through it, English included, and the verbatim transcript stays
+    re-usable."""
+    monkeypatch.setattr(pipeline.tr_mod, "_SERVER", "http://hy-mt3:8080")
+    res = pipeline.run(sample_video, out_dir=tmp_path, model="small", sub_lang="en")
+
+    assert stubs["transcribe"]["task"] == "transcribe"
+    assert stubs["translate"] == ("fr", "en")
+    assert res.subtitle_language == "en"
+
+
+def test_a_served_translator_does_not_free_the_stt_weights(sample_video, tmp_path, stubs, monkeypatch):
+    """Nothing needs the GPU back: the translator answers in another process."""
+    freed = []
+    monkeypatch.setattr(pipeline.tr_mod, "_SERVER", "http://hy-mt3:8080")
+    monkeypatch.setattr(pipeline, "release_stt", lambda: freed.append(True))
+    pipeline.run(sample_video, out_dir=tmp_path, model="small", sub_lang="zh")
+
+    assert freed == []
+
+
+def test_the_job_log_names_a_served_translator(sample_video, tmp_path, stubs, monkeypatch):
+    seen = []
+    monkeypatch.setattr(pipeline.tr_mod, "_SERVER", "http://hy-mt3:8080")
+    monkeypatch.setattr(pipeline.tr_mod, "_SERVER_NAME", "Hy-MT3-30B-A3B-IQ2.gguf")
+    pipeline.run(sample_video, out_dir=tmp_path, model="small", sub_lang="zh",
+                 stage=seen.append)
+
+    assert f"translating fr -> zh with Hy-MT3-30B-A3B-IQ2.gguf" in seen

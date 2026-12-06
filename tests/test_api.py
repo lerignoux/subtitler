@@ -45,8 +45,23 @@ def test_health_reports_device_models_and_wasm(client):
     # a container without these keys is running the pre-chat-model image: /api/health
     # is how you tell a stale image from a translation that really did not improve
     assert body["translator"] == MT_MODEL
-    assert isinstance(body["translator_cached"], bool)
+    assert isinstance(body["translator_ready"], bool)
+    assert body["translator_server"] is None
     assert body["source"].endswith("/subtitler")
+
+
+def test_health_names_a_served_translator_properly(client, monkeypatch):
+    """Not just the URL: "did the translation improve?" is answered by which model
+    answered it."""
+    import subtitler.translate as tr
+
+    monkeypatch.setattr(api, "MT_SERVER", "http://hy-mt3:8080")
+    monkeypatch.setattr(tr, "_SERVER", "http://hy-mt3:8080")
+    monkeypatch.setattr(tr, "_SERVER_NAME", "Hy-MT3-30B-A3B-IQ2.gguf")
+    body = client.get("/api/health").json()
+
+    assert body["translator"] == "Hy-MT3-30B-A3B-IQ2.gguf"
+    assert body["translator_server"] == "http://hy-mt3:8080"
 
 
 def test_transcribe_refuses_when_ffmpeg_is_broken(client, monkeypatch):

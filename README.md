@@ -34,14 +34,24 @@ Extraction is skipped only when the file is over 1 GB (ffmpeg.wasm holds the inp
 in memory) or the wasm core is unavailable; then the file is uploaded as-is when
 the API limit allows it.
 
-Languages: audio `auto / fr / zh / en / ja / es`, subtitles in `fr / zh / en`
-(English targets use Whisper's own translation, fr/zh go through a chat translator,
-`Qwen/Qwen3-4B-Instruct`, which gets the cues around each cue as context.)
+Languages: audio `auto / fr / zh / en / ja / es`, subtitles in `fr / zh / en`.
+Every target that is not the Audio language goes through a Translator; Whisper's
+own `translate` task is only used when there is no Translator to ask.
 
-The translator is ~8 GB of weights in bf16, so the STT weights are freed before it
-loads — transcription and translation take turns on the GPU. Another model, or a
-wider context window, without a rebuild: `SUBTITLER_MT_MODEL=…`/`SUBTITLER_MT_CONTEXT=…`
-in the override file, or `--mt-model`/`--mt-context` on the CLI.
+Two of them, and one flag picks between them:
+
+* **in-process** — `Qwen/Qwen3-4B-Instruct` (~8 GB of bf16 weights) loaded into the
+  container. Nothing else to run, but the STT weights are freed before it loads:
+  transcription and translation take turns on the GPU. `--mt-model`/`SUBTITLER_MT_MODEL`
+  changes which model, `--mt-context`/`SUBTITLER_MT_CONTEXT` how many neighbouring
+  cues it sees.
+* **served** — `--mt-server URL` / `SUBTITLER_MT_SERVER` for any OpenAI-compatible
+  endpoint (llama.cpp's `llama-server`, vLLM, SGLang). This is how
+  `tencent/Hy-MT3-30B-A3B` translates here: a model built for translation, 102
+  languages, too big for the GPU Whisper is on. See Serving the translator below.
+
+Whichever one ran is what `GET /api/health` and `python -m subtitler.cli info`
+report, because "the translation did not change" usually means old code is running.
 
 ## Run with Docker
 
@@ -57,6 +67,42 @@ podman-compose up --build -d      # or: COMPOSE="podman-compose" ./tests/smoke.s
 
 - `docker-compose.override.yml` is local (gitignored): copy `docker-compose.override.yml.tpl`
   for the build proxy, the NVIDIA GPU block and the host model cache.
+
+## Serving the translator (Hy-MT3)
+
+`docker-compose.mt.yml` runs the translator in its own container, so the app
+container never sees its weights:
+
+```bash
+hf download tencent/Hy-MT3-30B-A3B-GGUF Hy-MT3-30B-A3B-Q4_K_M.gguf --local-dir ./models/hy-mt3
+docker compose -f docker-compose.yml -f docker-compose.mt.yml up -d
+docker compose exec subtitler python -m subtitler.cli info   # translator: Hy-MT3-30B-A3B-Q4_K_M.gguf (served and reachable)
+```
+
+Or, on the host, any OpenAI-compatible server on a port and one flag:
+
+```bash
+llama-server -m Hy-MT3-30B-A3B-Q4_K_M.gguf --jinja -c 8192 -t 8 --port 8080
+subtitler interview.opus -s fr --mt-server http://127.0.0.1:8080
+```
+
+Sizes, and what they cost (30B-A3B has ~3B active parameters, so CPU-only is
+usable: ~10 tokens/s, ~3 s per cue):
+
+| build | RAM | note |
+|---|---|---|
+| Hy-MT3-30B-A3B-Q4_K_M | 19.5 GB | what to run if you have it: correct names, numbers, idioms |
+| Hy-MT3-30B-A3B-IQ2 | 13 GB | saves 6 GB and starts losing words — not worth it |
+| Hy-MT3-7B-Q4_K_M | 5.1 GB | the one to run on a small machine, still a real translator |
+| Hy-MT3-1.8B-Q4_K_M | 1.4 GB | fast, and needs the leak guard below to behave |
+
+What the served prompt looks like is not a free choice: it is the instruction the
+model was trained on, copied out of its model card. The small sizes (1.8B, and
+30B-A3B on a bad day) answer with a translation of that instruction instead of the
+cue, so `translate()` checks the answer looks like a cue and asks again with no
+Background information when it does. Wrapping the cue in quotes is worse than not
+doing it: the model card's "retain the delimiters" is literal, and the quotes end up
+in the subtitle.
 
 - `./models` holds the Whisper weights so they survive rebuilds.
 - The image vendors `@ffmpeg/core` (~31MB) at build time; `tools/fetch_wasm.sh`
@@ -115,6 +161,7 @@ subtitler info                                  # device, models, languages
 subtitler video.mp4 -s en -f srt,vtt            # subtitles next to the file
 subtitler video.mkv --mux                       # subtitles + muxed copy, all local
 subtitler video.mkv --burn -s zh                # burn server-side (needs CJK font)
+subtitler interview.opus -s fr --mt-server http://127.0.0.1:8080   # Hy-MT3 over llama.cpp
 subtitler *.mkv -m large-v3-turbo --json
 ```
 
@@ -166,3 +213,5 @@ re-encodes the video with no text at all.
 | `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but the image has no cuBLAS 12. Rebuild with `--build-arg WITH_GPU=1` (default) or mount the host libs; `subtitler info` prints why cuda is off |
 | `could not load Qwen/Qwen3-4B-Instruct-2507` or a job stuck at 0% "downloading … weights" | the container has no direct internet: runtime proxy in `docker-compose.override.yml` (see Network and model weights) or pre-download into `./models` |
 | `The task translation has been removed from transformers` | an old image built against `transformers>=4.44`. Rebuild (`docker compose build --no-cache`): the translator is a chat model driven by `subtitler/translate.py`, no `translation` pipeline involved |
+| a fr/zh job dies on `http://hy-mt3:8080 -> ...` | the llama.cpp container is not up, or still loading its 19.5 GB (`docker compose logs hy-mt3` waits for "listening on"); `subtitler info` shows which endpoint the app container is actually asking |
+| the translated text contains `Traduction en français :` or `**` | an old image without the leak guard, or a translator too small for the prompt shape. The cue is retried with no background information since this branch; check `translator=` in `/api/health` |

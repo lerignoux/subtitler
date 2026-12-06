@@ -56,6 +56,38 @@ _Avoid_: truncate, cut
 Rewriting a Segment into another Subtitle language with a translation model.
 _Avoid_: Whisper's own `translate` task, which only ever produces English and is not machine translation
 
+### Translating
+
+**Translator**:
+The model that rewrites cues into the Subtitle language, one Cue at a time with its
+neighbours as context.
+_Avoid_: translation model, MT, NLLB (that was the one we dropped)
+
+**In-process Translator**:
+A Translator loaded into this process (transformers + torch): nothing else to run,
+but its weights want the GPU an Engine is using, and the two take turns on it.
+
+**Served Translator**:
+A Translator answering over HTTP from another process or machine (llama.cpp's
+llama-server, vLLM). Its weights are not this container's problem, so it can be
+much bigger than the GPU.
+_Avoid_: remote translator (that is the CLI talking to another Subtitler)
+
+**Background information**:
+The cues before and after a Cue, given to the Translator so word choice, ellipsis
+and register come out right. A window (`SUBTITLER_MT_CONTEXT`), not the whole file.
+_Avoid_: context (that word also means the prompt as a whole)
+
+**Leak**:
+What a Served Translator does when it answers with its own prompt — the instruction
+translated too, the neighbouring cues answered for, markdown around the text. A Cue
+that leaks is retried with no Background information at all, which is the only shape
+every size of model obeys.
+
+**Endpoint (MT server)**:
+The OpenAI-compatible address a Served Translator answers on
+(`SUBTITLER_MT_SERVER`, `--mt-server`).
+
 ### Deploying
 
 **Models folder**:

@@ -9,6 +9,8 @@ What these tests guard:
   * load failures say what to do about it.
 """
 
+import json
+import re
 import sys
 import types
 
@@ -16,7 +18,7 @@ import pytest
 
 from subtitler import translate
 from subtitler.config import (
-    AUDIO_LANGS, MODEL_DOWNLOAD_HINT, MT_CONTEXT_CUES, SUB_LANGS,
+    AUDIO_LANGS, MODEL_DOWNLOAD_HINT, MT_CONTEXT_CUES, MT_SERVER_HINT, SUB_LANGS,
 )
 from subtitler.transcribe import Segment
 
@@ -82,12 +84,15 @@ class FakeModel:
 
 
 @pytest.fixture(autouse=True)
-def no_cached_model():
-    translate._TOK = None
-    translate._MODEL = None
+def no_cached_translator():
+    """No translator (in-process or served) survives a test: switching translator
+    drops the weights, and a job that asks for nothing gets the config default."""
+    state = {k: getattr(translate, k) for k in ("_TOK", "_MODEL", "_SERVER",
+                                                "_SERVER_NAME", "_MODEL_ID", "_CONTEXT")}
     yield
-    translate._TOK = None
-    translate._MODEL = None
+    for k, v in state.items():
+        setattr(translate, k, v)
+    translate._TOK = translate._MODEL = None
 
 
 def _stub(monkeypatch, tok=None, model=None, on_model=None):
@@ -250,3 +255,260 @@ def test_configure_switches_model_and_context_without_reusing_weights(monkeypatc
     assert tok.loaded == 2
     wide = tok.prompts[-len(segs) + MT_CONTEXT_CUES + 1]
     assert "line 1" in wide and "line 5" in wide
+
+
+# --- a translator served by another process (llama.cpp / vLLM / SGLang) -------
+# tencent/Hy-MT3-30B-A3B: a model built for translation, too big for the GPU this
+# container runs Whisper on, so it answers over HTTP instead of being loaded here.
+# What these tests guard:
+#   * the prompt is Hy-MT3's own task instruction — paraphrasing it makes the
+#     smaller sizes translate the whole prompt instead of the one cue,
+#   * the neighbours reach it as "background information", still only the ones in
+#     the window,
+#   * one request per cue, and the answer mapped back onto that same cue,
+#   * a translator that is down says so, with the fix.
+
+
+class ServedHttp:
+    """Stand-in for /v1/models, /health and /v1/chat/completions."""
+
+    def __init__(self, reply="Bonjour tout le monde"):
+        self.reply = reply
+        self.requests = []          # (url, payload) of every chat call
+
+    def urlopen(self, req, timeout=None):
+        url = req.full_url if hasattr(req, "full_url") else req
+        payload = json.loads(req.data) if getattr(req, "data", None) else {}
+        self.requests.append((url, payload))
+        if url.endswith("/v1/models"):
+            return _json({"data": [{"id": "/models/Hy-MT3-30B-A3B-IQ2.gguf"}]})
+        if url.endswith("/health"):
+            return _json({"status": "ok"})
+        if url.endswith("/v1/chat/completions"):
+            return _json({"choices": [{"message": {"content": self.reply}}]})
+        raise AssertionError(f"unexpected request to {url}")
+
+    def chats(self):
+        return [(u, p) for u, p in self.requests if u.endswith("/v1/chat/completions")]
+
+
+class _JsonResponse:
+    def __init__(self, payload):
+        self.body = json.dumps(payload).encode()
+
+    def read(self):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _json(payload):
+    return _JsonResponse(payload)
+
+
+def _serve(monkeypatch, url="http://hy-mt3:8080", reply="Bonjour tout le monde"):
+    http = ServedHttp(reply)
+    monkeypatch.setattr(translate.urllib.request, "urlopen", http.urlopen)
+    translate.configure(server=url)
+    return http
+
+
+def test_served_prompt_is_hymt3s_own_instruction(monkeypatch):
+    segs = [Segment(0, 1, "hello"), Segment(1, 2, "bonjour le monde")]
+    served_prompt = translate.served_prompt(segs, 1, "en", "fr")
+
+    assert "Please translate the following text into `French`" in served_prompt
+    assert served_prompt.splitlines()[-1] == "bonjour le monde"
+    assert "background information" in served_prompt
+
+
+def test_served_prompt_never_wraps_the_cue_in_delimiters(monkeypatch):
+    """Hy-MT3's card says "retain the delimiters", and it obeys: quote the cue and
+    the quotes turn up in the subtitle. The cue is the last line, bare."""
+    segs = [Segment(0, 1, "hello"), Segment(1, 2, "bonjour"), Segment(2, 3, "monde")]
+    served_prompt = translate.served_prompt(segs, 1, "en", "fr")
+
+    assert served_prompt.splitlines()[-1] == "bonjour"
+    assert not re.search(r"[\u201c\"']\s*bonjour", served_prompt)
+    assert "*[Source Text]*" not in served_prompt
+
+
+def test_served_prompt_carries_the_neighbouring_cues(monkeypatch):
+    segs = _segs(2 * MT_CONTEXT_CUES + 5)
+    mid = MT_CONTEXT_CUES + 1
+    served_prompt = translate.served_prompt(segs, mid, "en", "fr")
+
+    background = served_prompt.splitlines()[0]
+    assert background.startswith("Background information: ")
+    for j in range(mid - MT_CONTEXT_CUES, mid + MT_CONTEXT_CUES + 1):
+        if j != mid:
+            assert f"line {j}" in background
+    outside = [f"line {j}" for j in range(len(segs)) if abs(j - mid) > MT_CONTEXT_CUES]
+    assert all(o not in background for o in outside), "window must not swallow the file"
+
+
+def test_served_prompt_never_asks_for_the_source_language(monkeypatch):
+    """Hy-MT3 reads the source language out of the text; naming it made the small
+    sizes echo the prompt back, so the audio language is left out."""
+    served_prompt = translate.served_prompt([Segment(0, 1, "hello")], 0, "zh", "fr")
+
+    assert "Chinese" not in served_prompt
+    assert "French" in served_prompt
+
+
+def test_a_cue_with_no_neighbours_still_gets_an_instruction(monkeypatch):
+    served_prompt = translate.served_prompt([Segment(0, 1, "hello")], 0, "en", "zh")
+
+    assert "Background" not in served_prompt
+    assert served_prompt.splitlines()[-1] == "hello"
+    assert "Chinese" in served_prompt
+
+
+def test_served_one_request_per_cue_in_order(monkeypatch):
+    http = _serve(monkeypatch)
+    out = translate.translate(_segs(4), "en", "fr")
+
+    assert [s.text for s in out] == ["Bonjour tout le monde"] * 4
+    assert [(s.start, s.end) for s in out] == [(0.0, 0.9), (1.0, 1.9), (2.0, 2.9), (3.0, 3.9)]
+    cues = [p["messages"][0]["content"].splitlines()[-1]
+            for u, p in http.chats()]
+    assert cues == [f"line {i}" for i in range(4)]
+    assert all(len(p["messages"]) == 1 for _, p in http.chats()), \
+        "a translation model has no system prompt to obey"
+
+
+def test_served_is_greedy_short_and_names_the_model(monkeypatch):
+    http = _serve(monkeypatch)
+    translate.translate([Segment(0, 1, "hello")], "en", "fr")
+
+    payload = http.chats()[0][1]
+    assert payload["temperature"] == 0
+    assert payload["max_tokens"] == translate.MAX_NEW_TOKENS
+    assert payload["model"] == "Hy-MT3-30B-A3B-IQ2.gguf"
+    assert translate.model_id() == "Hy-MT3-30B-A3B-IQ2.gguf"
+
+
+def test_served_asked_once_about_itself(monkeypatch):
+    """The name comes from /v1/models once per job, so /api/health and the job log
+    say Hy-MT3 instead of a URL."""
+    http = _serve(monkeypatch)
+    translate.translate(_segs(3), "en", "fr")
+
+    asked = [u for u, _ in http.requests if u.endswith("/v1/models")]
+    assert len(asked) == 1
+
+
+def test_served_markdown_and_newlines_never_reach_the_cue(monkeypatch):
+    """The smaller sizes echo the asterisks of the template back."""
+    _serve(monkeypatch, reply="*Bienvenue de retour.*\n")
+    out = translate.translate([Segment(0, 1, "欢迎回来")], "zh", "fr")
+
+    assert out[0].text == "Bienvenue de retour."
+
+
+def test_a_leaked_cue_is_asked_again_without_context(monkeypatch):
+    """When the translator answers for its neighbours instead of the cue, the retry
+    with no context at all is the shape every size obeys."""
+    replies = iter(["*Pourquoi partir ?*\n*Le patron, c'est moi.*", "Le patron, c'est moi."])
+    calls = []
+
+    def chatty(prompt_text, lang=None):
+        calls.append(prompt_text)
+        return next(replies)
+
+    monkeypatch.setattr(translate, "_chat", chatty)
+    translate.configure(server="http://hy-mt3:8080")
+    out = translate.translate([Segment(0, 1, "老板就是我")], "zh", "fr")
+
+    assert out[0].text == "Le patron, c'est moi."
+    assert len(calls) == 2
+    assert "Background information" not in calls[1]
+    assert calls[1].splitlines()[-1] == "老板就是我"
+
+
+def test_a_leaked_cue_keeps_the_shorter_answer(monkeypatch):
+    """Both attempts were bad: the shorter one is the one that stayed closest to the
+    cue, and neither is an empty subtitle."""
+    replies = iter(["".join(["x" * 300]), "y" * 50])
+    monkeypatch.setattr(translate, "_chat", lambda p, lang=None: next(replies))
+    translate.configure(server="http://hy-mt3:8080")
+    out = translate.translate([Segment(0, 1, "你好")], "zh", "fr")
+
+    assert out[0].text == "y" * 50
+
+
+def test_a_clean_cue_is_not_asked_twice(monkeypatch):
+    calls = []
+    monkeypatch.setattr(translate, "_chat", lambda p, lang=None: (calls.append(p), "Bonjour")[1])
+    translate.configure(server="http://hy-mt3:8080")
+    translate.translate([Segment(0, 1, "你好")], "zh", "fr")
+
+    assert len(calls) == 1
+
+
+def test_a_translator_echoing_its_instruction_says_so(monkeypatch):
+    _serve(monkeypatch, reply="Voici la traduction en français :")
+    with pytest.raises(RuntimeError):
+        translate.translate([Segment(0, 1, "x" * 400)], "en", "fr")
+
+
+def test_served_empty_reply_fails_the_job(monkeypatch):
+    _serve(monkeypatch, reply="  ")
+    with pytest.raises(RuntimeError, match="cue 1"):
+        translate.translate(_segs(1), "en", "fr")
+
+
+def test_served_blank_cue_is_handed_through_untouched(monkeypatch):
+    http = _serve(monkeypatch)
+    out = translate.translate([Segment(0, 1, "  ")], "en", "fr")
+
+    assert out[0].text == "  "
+    assert http.requests == []
+
+
+def test_served_down_says_how_to_turn_it_off(monkeypatch):
+    import urllib.error
+
+    def refuse(req, timeout=None):
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(translate.urllib.request, "urlopen", refuse)
+    translate.configure(server="http://hy-mt3:8080")
+    with pytest.raises(RuntimeError) as exc:
+        translate.translate([Segment(0, 1, "hello")], "en", "fr")
+
+    assert "http://hy-mt3:8080" in str(exc.value)
+    assert MT_SERVER_HINT in str(exc.value)
+
+
+def test_served_health_says_whether_the_translator_is_up(monkeypatch):
+    _serve(monkeypatch)
+    assert translate.ready() is True
+    assert translate.is_served() is True
+
+    import urllib.error
+
+    def refuse(req, timeout=None):
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(translate.urllib.request, "urlopen", refuse)
+    assert translate.ready() is False
+
+
+def test_switching_to_a_server_forgets_the_in_process_weights(monkeypatch):
+    tok, _ = _stub(monkeypatch)
+    translate.translate([Segment(0, 1, "hello")], "en", "fr")
+    assert tok.loaded == 1
+
+    _serve(monkeypatch)
+    assert translate._MODEL is None
+    translate.translate([Segment(0, 1, "hello")], "en", "fr")
+    assert tok.loaded == 1, "the chat model must not be loaded for a served run"
+
+    translate.configure(server="")        # back to the in-process default
+    translate.translate([Segment(0, 1, "hello")], "en", "fr")
+    assert tok.loaded == 2, "the in-process translator loads again"

@@ -24,10 +24,27 @@ AUDIO_LANGS = ["auto", "fr", "zh", "en", "ja", "es"]
 # Subtitle output languages
 SUB_LANGS = ["fr", "zh", "en"]
 
-# Translation model: a chat model, not an NMT model, because it is given the
-# cues around each cue (see subtitler/translate.py). ~8GB in bf16.
+# The translator: a chat model, not an NMT model, because it is given the cues
+# around each cue (see subtitler/translate.py). In-process model, ~8GB in bf16.
 MT_MODEL = os.environ.get("SUBTITLER_MT_MODEL") or "Qwen/Qwen3-4B-Instruct-2507"
 MT_CONTEXT_CUES = int(os.environ.get("SUBTITLER_MT_CONTEXT", 2))   # cues before/after
+
+# A translator served by another process: any OpenAI-compatible endpoint
+# (llama.cpp's llama-server, vLLM, SGLang). Set this and the weights leave this
+# container, which is what makes a model too big for its GPU usable — the
+# Hy-MT3 GGUFs, see docker-compose.mt.yml. Empty = the in-process model above.
+MT_SERVER = (os.environ.get("SUBTITLER_MT_SERVER") or "").rstrip("/")
+
+# Subtitles want one stable reading of a cue, not a fresh one every run, so the
+# served translator runs greedy. Hy-MT3's own card suggests temperature 0.7,
+# top_p 1.0, top_k -1 for the 30B-A3B model; 0 is allowed and reproducible.
+MT_TEMPERATURE = float(os.environ.get("SUBTITLER_MT_TEMPERATURE", 0))
+
+MT_SERVER_HINT = (
+    "the translator is served outside this container: start it "
+    "(docker compose -f docker-compose.yml -f docker-compose.mt.yml up -d), or unset "
+    "SUBTITLER_MT_SERVER to translate with the model installed in the image"
+)
 
 # Prompt language names: the subtitle targets above, plus the audio languages
 # a transcript can arrive in

@@ -16,13 +16,14 @@ from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadF
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .config import (AUDIO_LANGS, DEFAULT_MODEL, MAX_UPLOAD_BYTES, MODELS, SUB_LANGS,
+from .config import (AUDIO_LANGS, DEFAULT_MODEL, MAX_UPLOAD_BYTES, MODELS, MT_SERVER, SUB_LANGS,
                      cuda_status, detect_device, font_for)
 from .media import check_tools
 from .pipeline import run
 from .transcribe import model_is_cached
+from .translate import is_served as translator_served
 from .translate import model_id as translator_id
-from .translate import weights_are_cached as translator_weights_cached
+from .translate import ready as translator_ready
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -42,7 +43,8 @@ async def lifespan(app: FastAPI):
     # the image copies the package at build time, so this is the only way to see from
     # `docker compose logs` which code the container really started
     print(f"subtitler {app.version}: translator={translator_id()} "
-          f"weights={'cached' if translator_weights_cached() else 'not downloaded'} "
+          f"({'served' if translator_served() else 'in process'}, "
+          f"{'reachable' if translator_ready() else 'not reachable'}) "
           f"source={Path(__file__).resolve().parent}", flush=True)
     yield
 
@@ -63,7 +65,8 @@ def health():
             "default_model": DEFAULT_MODEL, "audio_languages": AUDIO_LANGS,
             "subtitle_languages": SUB_LANGS,
             "translator": translator_id(),
-            "translator_cached": translator_weights_cached(),
+            "translator_server": MT_SERVER or None,
+            "translator_ready": translator_ready(),
             "source": str(Path(__file__).resolve().parent),
             "wasm": WASM_CORE.exists(),
             "max_upload": MAX_UPLOAD_BYTES,

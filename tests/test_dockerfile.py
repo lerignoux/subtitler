@@ -1,5 +1,6 @@
 """The image and the compose files must be usable out of the box."""
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,8 +28,18 @@ def test_a_gpu_free_build_does_not_pull_the_cuda_torch():
     copy ... No space left on device"). WITH_GPU=0 means no GPU, so torch comes from
     the CPU index (~780MB)."""
     assert "https://download.pytorch.org/whl/cpu" in DOCKERFILE
+    assert "torch torchaudio" in DOCKERFILE, "the Cohere aligner needs torchaudio too"
     assert DOCKERFILE.count("requirements-translate.txt") >= 2, \
         "the CPU build must still install transformers and jinja2"
+
+
+def test_torch_and_torchaudio_are_pinned_to_the_same_version():
+    """torchaudio compiles against one torch; and it stopped having releases past 2.11,
+    so torch must not float past it either ("A matching torchaudio was never built")."""
+    reqs = (ROOT / "requirements-translate.txt").read_text()
+    pins = dict(re.findall(r"^(torch|torchaudio)>=(\d+\.\d+),<", reqs, re.M))
+    assert set(pins) == {"torch", "torchaudio"}, "both must be pinned"
+    assert pins["torch"] == pins["torchaudio"], "a mismatched pair fails to load the ops"
 
 
 def test_the_served_model_is_a_variable_not_a_hardcoded_file():

@@ -45,7 +45,7 @@ RUN --mount=type=cache,target=/root/.cache/uv if [ "$WITH_TRANSLATE" = "1" ]; th
       if [ "$WITH_GPU" = "1" ]; then \
         uv pip install -r requirements-translate.txt; \
       else \
-        uv pip install --index-url https://download.pytorch.org/whl/cpu torch; \
+        uv pip install --index-url https://download.pytorch.org/whl/cpu torch torchaudio; \
         uv pip install -r requirements-translate.txt; \
       fi; \
     fi

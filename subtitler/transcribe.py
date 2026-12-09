@@ -1,15 +1,17 @@
-"""Local STT with faster-whisper (CTranslate2)."""
+"""Local STT with faster-whisper (CTranslate2), or Cohere Transcribe 2 (transformers)."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import DEFAULT_MODEL, MODEL_DOWNLOAD_HINT, detect_device
+from .config import (COHERE_MODELS, DEFAULT_MODEL, MODEL_DOWNLOAD_HINT, detect_device,
+                     stt_is_cohere)
 
 _MODEL_CACHE: dict[tuple[str, str, str], object] = {}
 # requested (model, device, compute_type) -> (used device, used compute_type, note)
 _DEVICE: dict[tuple[str, str, str], tuple[str, str, str]] = {}
+_COHERE_CACHE: dict[tuple[str, str], tuple] = {}
 
 
 @dataclass
@@ -59,7 +61,7 @@ def load_model(model_size: str = DEFAULT_MODEL, device: str | None = None,
             model = WhisperModel(model_size, device=device, compute_type=compute_type)
     except Exception as e:
         raise RuntimeError(f"could not load Systran/faster-whisper-{model_size}: {e} — "
-                           f"{MODEL_DOWNLOAD_HINT}") from e
+                           f"weights dir: {weights_dir()}. {MODEL_DOWNLOAD_HINT}") from e
 
     _MODEL_CACHE[(model_size, device, compute_type)] = model
     _DEVICE[key] = (device, compute_type, note)
@@ -72,6 +74,7 @@ def release():
     # take turns. Weights stay in the HF cache, so the next job reloads them.
     _MODEL_CACHE.clear()
     _DEVICE.clear()
+    _COHERE_CACHE.clear()
     try:
         import torch
 
@@ -89,6 +92,18 @@ def av_version() -> str:
         return "not installed"
 
 
+def weights_dir() -> str:
+    """Where STT and translation weights land: $HF_HOME, else huggingface_hub's default.
+
+    In the image HF_HOME is /app/models, which the compose files mount from the host,
+    so a download on the host is the download the container sees."""
+    try:
+        from huggingface_hub.constants import HF_HUB_CACHE
+        return HF_HUB_CACHE
+    except ImportError:
+        return "unset"
+
+
 def model_is_cached(model_size: str) -> bool:
     """True when the faster-whisper weights are already in the HF cache."""
     try:
@@ -96,10 +111,215 @@ def model_is_cached(model_size: str) -> bool:
     except ImportError:
         return False
     try:
+        if stt_is_cohere(model_size):
+            repo = model_size if "/" in model_size else f"CohereLabs/{model_size}"
+            return any(r.repo_id == repo for r in scan_cache_dir().repos)
         return any(r.repo_id == f"Systran/faster-whisper-{model_size}"
                    for r in scan_cache_dir().repos)
     except Exception:
         return False
+
+
+# ---------------------------------------------------------------------------
+# Cohere Transcribe 2: the ASR model that hears what whisper mishears, and that
+# times every word in the same pass (10ms). config.COHERE_MODELS names them.
+# ---------------------------------------------------------------------------
+
+def cohere_id(model_size: str) -> str:
+    """The hub repo for a short name like 'cohere-transcribe-2.0-nano'."""
+    return model_size if "/" in model_size else f"CohereLabs/{model_size}"
+
+
+def load_cohere(model_size: str, device: str | None = None, compute_type: str | None = None):
+    """Return (model, processor, device, dtype_note). CPU by default: the nano runs
+    87s of audio in under 30s on 8 cores, and the GPU is Whisper's to use."""
+    try:
+        import torch
+        from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
+    except ImportError as e:
+        raise RuntimeError(
+            f"the {model_size} STT model is a transformers model: install the translate "
+            "profile (requirements-translate.txt, torch from the CPU index) and "
+            "transformers from git main, which is where cohere_asr_v2 lives"
+        ) from e
+
+    dev, _ = detect_device()
+    device = device or dev
+    key = (model_size, device)
+    if key in _COHERE_CACHE:
+        return (*_COHERE_CACHE[key], device, "cached")
+
+    repo = cohere_id(model_size)
+    note = ""
+    try:
+        dtype = torch.bfloat16 if device == "cuda" else torch.float32
+        model = AutoModelForSpeechSeq2Seq.from_pretrained(repo, dtype=dtype)
+        model.eval()
+        processor = AutoProcessor.from_pretrained(repo)
+    except Exception as e:
+        if device != "cuda":
+            raise RuntimeError(f"could not load {repo}: {e} — {MODEL_DOWNLOAD_HINT}") from e
+        device = "cpu"
+        dtype = torch.float32
+        note = str(e)
+        model = AutoModelForSpeechSeq2Seq.from_pretrained(repo, dtype=dtype)
+        model.eval()
+        processor = AutoProcessor.from_pretrained(repo)
+
+    _COHERE_CACHE[key] = (model, processor)
+    return model, processor, device, note
+
+
+# A cue should be readable while it is on screen: that is what these cap.
+# The Chinese the nano aligns is one character per word, so CJK gets a lower count.
+MAX_CHARS = 42
+MAX_CJK_CHARS = 22
+MAX_SECS = 5.0        # a cue this long is a second cue already
+GAP_SECS = 0.55       # longer pause than this is a new cue
+SENTENCE_END = tuple("。！？.!?")
+
+
+def _cjk(ch: str) -> bool:
+    return "\u4e00" <= ch <= "\u9fff" or "\u3040" <= ch <= "\u30ff" or "\uac00" <= ch <= "\ud7af"
+
+
+def char_timings(text: str, chunks: list[dict]) -> list[tuple[int, int, float, float]]:
+    """One timed span per character of the transcript.
+
+    The aligner's own `text` is not the transcript: it drops characters that merged
+    during alignment (伟 in 英伟达), so the text comes from the transcript and only the
+    timing comes from the chunks, matched forward in order. A character no chunk
+    matched takes the time of the one before it: the transcript must come out whole.
+    """
+    when: list[tuple[float, float] | None] = [None] * len(text)
+    pos = 0
+    for c in chunks:
+        word = c["text"]
+        if not word:
+            continue
+        start = text.find(word, pos)
+        if start < 0:
+            start = text.find(word[0], pos)      # the chunk lost the rest of the word
+            if start < 0:
+                continue
+            word = word[0]
+        stamp = (float(c["timestamp"][0]), float(c["timestamp"][1]))
+        for i in range(start, min(start + len(word), len(text))):
+            when[i] = stamp
+        pos = start + len(word)
+
+    spans, last = [], None
+    for i, stamp in enumerate(when):
+        if stamp is None:
+            stamp = last or (0.0, 0.0)
+        last = stamp
+        spans.append((i, i + 1, stamp[0], stamp[1]))
+    return spans
+
+
+def cues_from_alignment(text: str, chunks: list[dict]) -> list[Segment]:
+    """Word timestamps (10ms) into cues: cut on a pause, a sentence end, or when the
+    cue is too long to read. Whisper segments arrive pre-split; the aligner does not."""
+    cues: list[Segment] = []
+    span = [0, 0, 0.0, 0.0]        # char start, char end, t start, t end of the cue
+    started = False
+
+    def close() -> None:
+        nonlocal started
+        if not started:
+            return
+        body = text[span[0]:span[1]].strip()
+        if body:
+            cues.append(Segment(round(span[2], 3), round(span[3], 3), body))
+        started = False
+
+    for c0, c1, t0, t1 in char_timings(text, chunks):
+        if started:
+            gap = t0 - span[3]
+            chars = len(text[span[0]:span[1]])
+            body = text[span[0]:span[1]]
+            limit = limit_for(body)
+            if (gap > GAP_SECS or t1 - span[2] > MAX_SECS or chars + (c1 - c0) > limit
+                    or body.rstrip().endswith(SENTENCE_END)):
+                close()
+        if not started:
+            span[0], span[2] = c0, t0
+            started = True
+        span[1], span[3] = c1, t1
+    close()
+    return merge_fragments(cues)
+
+
+def limit_for(text: str) -> int:
+    """Chinese characters carry more per character, so a CJK cue is shorter."""
+    return MAX_CJK_CHARS if any(_cjk(c) for c in text) else MAX_CHARS
+
+
+def merge_fragments(cues: list[Segment]) -> list[Segment]:
+    """A one-character cue is a glitch of the aligner, not a cue: fold it back. (The
+    transcript has the word, the chunk only had a piece of it.)"""
+    out: list[Segment] = []
+    for cue in cues:
+        prev = out[-1] if out else None
+        if prev and len(cue.text) < 3 and len(prev.text) + len(cue.text) <= limit_for(prev.text):
+            joined = prev.text + ("" if _cjk(prev.text[-1]) or _cjk(cue.text[0]) else " ") + cue.text
+            out[-1] = Segment(prev.start, max(prev.end, cue.end), joined)
+        else:
+            out.append(cue)
+    return out
+
+
+
+def _join_chunks(parts: list[str]) -> str:
+    """One transcript out of the chunks long audio is processed in.
+
+    The processor splits audio longer than 35 s at quiet points and rejoins the result
+    through `audio_chunk_index`; a boundary mid-word wants a space, a CJK boundary
+    does not. Chinese aligns per character, so joining those with a space would put
+    spaces inside every cue."""
+    out = ""
+    for part in parts:
+        part = (part or "").strip()
+        if not part:
+            continue
+        if out and not (_cjk(out[-1]) or _cjk(part[0])):
+            out += " "
+        out += part
+    return out
+
+
+def transcribe_cohere(audio: Path, model_size: str, language: str = "auto",
+                      device: str | None = None, compute_type: str | None = None,
+                      progress=None) -> Transcript:
+    model, processor, device, note = load_cohere(model_size, device, compute_type)
+    import torch
+
+    lang = None if language in (None, "auto") else language
+    dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    inputs = processor.apply_transcription_request(str(audio), language=lang)
+    inputs = inputs.to(device, dtype=dtype)
+    with torch.inference_mode():
+        out = model.generate(**inputs, return_alignment_logits=True)
+    texts = processor.decode(out.sequences, skip_special_tokens=True)
+    # one text per chunk of the audio, one alignment per audio (absolute times)
+    aligned = processor.align_word_timestamps(
+        texts, out.alignment_logits, inputs["attention_mask"],
+        language=lang, audio_chunk_index=inputs["audio_chunk_index"])
+
+    segments = cues_from_alignment(_join_chunks(texts), aligned[0]["chunks"])
+    duration = max((s.end for s in segments), default=0.0)
+    if progress:
+        progress(duration, duration)
+    return Transcript(
+        # the model detects the language but does not report which one it picked
+        language=lang or "auto",
+        language_probability=1.0 if lang else 0.0,
+        duration=round(duration, 3),
+        segments=segments,
+        model=model_size,
+        device=device + (f" (fallback: {note})" if note else ""),
+    )
+
 
 
 def transcribe(audio: Path, model_size: str = DEFAULT_MODEL, language: str = "auto",
@@ -111,6 +331,10 @@ def transcribe(audio: Path, model_size: str = DEFAULT_MODEL, language: str = "au
     `language`: ISO code or 'auto'. `task`: 'transcribe' or 'translate' (whisper
     translate always outputs English).
     """
+    if stt_is_cohere(model_size):
+        # Cohere's transcript is always verbatim in the audio's own language: there is
+        # no translate task, the cues go to the Translator like any other language.
+        return transcribe_cohere(audio, model_size, language, device, compute_type, progress)
     model, device, compute_type, note = load_model(model_size, device, compute_type)
 
     kwargs = dict(

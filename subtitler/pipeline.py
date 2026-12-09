@@ -9,7 +9,7 @@ from pathlib import Path
 from . import burn as burn_mod
 from . import subtitles as sub_mod
 from . import translate as tr_mod
-from .config import DEFAULT_MODEL
+from .config import DEFAULT_MODEL, stt_is_cohere
 from .media import extract_audio, mux_subtitles, probe, subtitle_output_ext
 from .transcribe import Transcript, model_is_cached, release as release_stt, transcribe
 
@@ -84,9 +84,10 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
     stage("extracting audio")
     extract_audio(source, wav)
 
-    # English subtitles: let whisper translate directly (better than post-translation)
+    # English subtitles: let whisper translate directly (better than post-translation).
+    # Cohere Transcribe has no translate task — its cues go through the Translator.
     whisper_task = "transcribe"
-    if sub_lang == "en" and audio_lang not in ("en",) and not served:
+    if sub_lang == "en" and audio_lang not in ("en",) and not served and not stt_is_cohere(model):
         whisper_task = "translate"
 
     stage(f"loading {model} + transcribing"

@@ -9,12 +9,16 @@
 # apply_chat_template renders the model's chat template with jinja2; transformers
 # does not declare it and fails with "apply_chat_template requires jinja2".
 jinja2>=3.1
+# torch and torchaudio have to be the same version: torchaudio's ops are compiled
+# against one torch. 2.11 is the newest pair that has a torchaudio build at all (no
+# 2.12-2.15 exists), and the Cohere aligner's word timestamps need torchaudio.
 # PyPI's linux torch IS the CUDA build: ~1GB of wheels, ~6GB unpacked once the
 # nvidia-*-cu13 deps come with it. On a box with no GPU (and on a disk with a few GB
 # free) install from the CPU index instead — ~200MB, 780MB unpacked, and the Cohere
 # STT and the in-process translator both run on CPU:
-#   uv pip install --index-url https://download.pytorch.org/whl/cpu torch
+#   uv pip install --index-url https://download.pytorch.org/whl/cpu torch torchaudio
 #   uv pip install -r requirements-translate.txt
 # (the Dockerfile does exactly that when built with --build-arg WITH_GPU=0).
-torch>=2.3
+torch>=2.11,<2.12
+torchaudio>=2.11,<2.12
 

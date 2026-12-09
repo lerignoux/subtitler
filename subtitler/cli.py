@@ -6,8 +6,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from .config import (AUDIO_LANGS, DEFAULT_MODEL, MODELS, SUB_LANGS, cuda_status,
-                     detect_device)
+from .config import (AUDIO_LANGS, COHERE_MODELS, DEFAULT_MODEL, MODELS, SUB_LANGS,
+                     cuda_status, detect_device)
 from .translate import is_served, ready as translator_ready
 from .translate import model_id as translator_id
 
@@ -21,8 +21,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("inputs", nargs="*", help="video or audio files")
     p.add_argument("-o", "--out", default=None, help="output dir (default: next to input)")
-    p.add_argument("-m", "--model", default=DEFAULT_MODEL, choices=sorted(MODELS),
-                   help=f"whisper model (default {DEFAULT_MODEL})")
+    p.add_argument("-m", "--model", default=DEFAULT_MODEL,
+                   choices=[*sorted(MODELS), *sorted(COHERE_MODELS)],
+                   help=f"STT model: whisper size, or a Cohere Transcribe 2 name "
+                        f"({', '.join(sorted(COHERE_MODELS))}); default {DEFAULT_MODEL}")
     p.add_argument("-l", "--language", default="auto", choices=AUDIO_LANGS,
                    help="spoken language (default auto-detect)")
     p.add_argument("-s", "--sub-lang", default=None, choices=SUB_LANGS,
@@ -165,14 +167,20 @@ def main(argv: list[str] | None = None) -> int:
         if not gpu_ok:
             print(f"  gpu: {gpu_reason}")
         print("models:")
+        from . import mt
+        from .mt import models_dir
+        from .transcribe import weights_dir
+
         for name, note in MODELS.items():
             print(f"  {name:<16} {note}")
+        for name, note in COHERE_MODELS.items():
+            print(f"  {name:<24} {note}")
+        print(f"  weights in: {weights_dir()} (set HF_HOME to move them)")
         print(f"audio languages: {', '.join(AUDIO_LANGS)}")
         print(f"subtitle languages: {', '.join(SUB_LANGS)}")
         print(f"translator: {translator_id()} ({translator_state})")
-        from . import mt
 
-        print(f"  served models ({mt.models_dir()}):")
+        print(f"  served models ({models_dir()}):")
         for name in mt.MODELS:
             print(f"    {mt.summary(name)}")
         return 0

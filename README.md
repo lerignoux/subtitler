@@ -111,6 +111,40 @@ usable: ~10 tokens/s, ~3 s per cue):
 | `7b` (Hy-MT3-7B-Q4_K_M) | 5.1 GB | the one to run on a small machine, still a real translator |
 | (Hy-MT3-1.8B-Q4_K_M) | 1.4 GB | fast, and needs the leak guard below to behave |
 
+**Where the weights live.** Nothing is downloaded into the image, and `./models`
+is gitignored: it is the bind mount every compose file uses, so one download serves
+the host CLI and the container alike.
+
+| what | where | get it with |
+|---|---|---|
+| Hy-MT3 GGUFs | `./models/hy-mt3/` (`SUBTITLER_MT_MODELS_DIR` to move it) | `subtitler mt get 30b` |
+| the `llama-server` binary | not downloaded: build llama.cpp, set `SUBTITLER_LLAMA_SERVER` to it, or run it in the `llama.cpp` container | see `docker-compose.mt.yml` |
+| whisper weights | `$HF_HOME` (`/app/models` in the container, `~/.cache/huggingface` on the host) | `hf download Systran/faster-whisper-large-v3` |
+| Cohere Transcribe 2 | same `$HF_HOME` | downloaded on first `-m cohere-*` run |
+| the in-process Qwen | same `$HF_HOME` | `hf download Qwen/Qwen3-4B-Instruct-2507` |
+
+### Speech to text
+
+`-m` picks it. Whisper (`Systran/faster-whisper-*`) is the default: `small` ships
+in the image, `large-v3` and `large-v3-turbo` must be downloaded. `-m
+cohere-transcribe-2.0` / `-nano` uses **Cohere Transcribe 2**, which is worth it
+when whisper is wrong on the accent or the language: on the Chinese interview that
+started this branch, whisper `small` wrote "Envie de voir" for 英伟达 while the nano
+checkpoint (~1 GB, ~30 s for 87 s of audio, on CPU) wrote the whole dialogue. It
+also returns **word timestamps** (10 ms), which the cue splitter uses to cut cues on
+pauses and sentence ends instead of trusting whisper's own segments.
+
+Two things to know before using it:
+
+- `cohere_asr_v2` is not in a transformers release yet: `uv pip install
+  "transformers[torch,audio] @ git+https://github.com/huggingface/transformers"`. The
+  image installs a transformers release, so today this STT model is a host/venv
+  install (the Dockerfile does not clone main).
+- `align_word_timestamps` is a torchaudio op, and torchaudio only ever has a build
+  for one torch: `requirements-translate.txt` pins the pair to 2.11 because none
+  exists past it. Install both from the same index (`torch torchaudio`) or the ops
+  fail to load.
+
 What the served prompt looks like is not a free choice: it is the instruction the
 model was trained on, copied out of its model card. The small sizes (1.8B, and
 30B-A3B on a bad day) answer with a translation of that instruction instead of the
@@ -238,3 +272,6 @@ re-encodes the video with no text at all.
 | `The task translation has been removed from transformers` | an old image built against `transformers>=4.44`. Rebuild (`docker compose build --no-cache`): the translator is a chat model driven by `subtitler/translate.py`, no `translation` pipeline involved |
 | a fr/zh job dies on `http://hy-mt3:8080 -> ...` | the llama.cpp container is not up, or still loading its 19.5 GB (`docker compose logs hy-mt3` waits for "listening on"); `subtitler info` shows which endpoint the app container is actually asking |
 | the translated text contains `Traduction en français :` or `**` | an old image without the leak guard, or a translator too small for the prompt shape. The cue is retried with no background information since this branch; check `translator=` in `/api/health` |
+| `-m cohere-*` dies on `cohere_asr_v2` (`KeyError`, or `unsupported model type`) | `cohere_asr_v2` is not in a transformers release, and the image installs a release: `uv pip install "transformers[torch,audio] @ git+https://github.com/huggingface/transformers"` (or `pip` in the container) |
+| `ImportError: align_word_timestamps requires the torchaudio library` | torchaudio is missing, or torch and torchaudio are not the same version (its ops are compiled against one torch). Install the pair from one index: `uv pip install --index-url https://download.pytorch.org/whl/cpu torch torchaudio` |
+| the transcript is missing syllables, or a Cue is a single letter | an old image that built cue text from the Aligner's words instead of the Transcript. Only the timings come from the Aligner — a Glossary stops matching when 英伟达 becomes 英达 |

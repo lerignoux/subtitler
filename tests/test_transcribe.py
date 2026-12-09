@@ -125,3 +125,87 @@ def test_requirements_pin_cublas_to_the_cuda_line_ctranslate2_loads():
     pin = re.search(r"^nvidia-cublas-cu12>=(\d+)", (ROOT / "requirements-gpu.txt").read_text(), re.M)
     assert pin, "GPU STT needs cuBLAS 12 installed on purpose"
     assert pin.group(1) == "12"
+
+
+# --- Cohere Transcribe 2: the aligner gives words, not cues -------------------
+
+def _words(pairs):
+    """[{'text':..,'timestamp':(start,end)}] from (text, start, end) triples."""
+    return [{"text": t, "timestamp": (s, e)} for t, s, e in pairs]
+
+
+def test_the_cue_text_is_the_transcript_not_the_aligner_words():
+    """The aligner drops characters that merged (伟 in 英伟达): the transcript wins."""
+    text = "英伟达。"
+    chunks = _words([("英", 0.0, 0.2), ("达", 0.2, 0.4), ("。", 0.4, 0.5)])
+    cues = transcribe.cues_from_alignment(text, chunks)
+    assert [c.text for c in cues] == ["英伟达。"]
+
+
+def test_a_pause_starts_a_new_cue():
+    text = "三十三年。三十三年没跳过槽。"
+    chunks = _words([("三十三年", 0.0, 1.0), ("。", 1.0, 1.1),
+                     ("三十三年没跳过槽", 4.0, 6.0), ("。", 6.0, 6.1)])
+    assert [c.text for c in transcribe.cues_from_alignment(text, chunks)] == [
+        "三十三年。", "三十三年没跳过槽。"]
+
+
+def test_a_long_utterance_is_cut_into_readable_cues():
+    text = "我" * 60
+    chunks = _words([(c, 0.1 * i, 0.1 * i + 0.1) for i, c in enumerate(text)])
+    cues = transcribe.cues_from_alignment(text, chunks)
+    assert all(len(c.text) <= transcribe.MAX_CJK_CHARS for c in cues)
+    assert "".join(c.text for c in cues) == text, "cutting must not lose characters"
+
+
+def test_a_latin_cue_gets_the_wider_limit():
+    text = "aaaa aaaa aaaa aaaa aaaa aaaa x"
+    chunks = _words([(w, 0.5 * i, 0.5 * i + 0.4) for i, w in enumerate(text.split())])
+    cues = transcribe.cues_from_alignment(text, chunks)
+    assert all(len(c.text) <= transcribe.MAX_CHARS for c in cues)
+    assert " ".join(c.text for c in cues) == text
+
+
+def test_a_one_character_fragment_is_not_a_cue_of_its_own():
+    text = "量化?PPT会做吗?"
+    chunks = _words([("量化?", 0.0, 0.6), ("P", 0.6, 0.7), ("PT会做吗?", 0.7, 1.4)])
+    cues = transcribe.cues_from_alignment(text, chunks)
+    assert all(len(c.text) > 1 for c in cues)
+    assert cues[-1].text == "PPT会做吗?", "the fragment folds back into the word"
+
+
+def test_chunks_of_long_audio_are_rejoined_without_spaces_in_cjk():
+    assert transcribe._join_chunks(["上家公司", "英伟达"]) == "上家公司英伟达"
+    assert transcribe._join_chunks(["Their thermal", "behavior"]) == "Their thermal behavior"
+
+
+def test_the_pipeline_asks_cohere_without_the_whisper_translate_task(monkeypatch, tmp_path):
+    """Cohere has no `translate` task: the cues go to the Translator like any language."""
+    called = {}
+
+    def fake(*args, **kw):
+        called["model"], called["language"] = args[1], kw.get("language", args[2] if len(args) > 2 else "auto")
+        return transcribe.Transcript("zh", 1.0, 1.0, [transcribe.Segment(0, 1, "你好")],
+                                     args[1], "cpu")
+
+    monkeypatch.setattr(transcribe, "transcribe_cohere", fake)
+    t = transcribe.transcribe(tmp_path / "a.wav", model_size="cohere-transcribe-2.0-nano",
+                              language="zh", task="translate")
+    assert called["model"] == "cohere-transcribe-2.0-nano"
+    assert t.segments[0].text == "你好"
+
+
+def test_a_cohere_name_is_a_repo_not_a_whisper_size(monkeypatch):
+    assert transcribe.cohere_id("cohere-transcribe-2.0-nano") == "CohereLabs/cohere-transcribe-2.0-nano"
+
+    class Repo:
+        def __init__(self, repo_id):
+            self.repo_id = repo_id
+
+    class Cache:
+        repos = [Repo("CohereLabs/cohere-transcribe-2.0-nano")]
+
+    import huggingface_hub
+    monkeypatch.setattr(huggingface_hub, "scan_cache_dir", lambda: Cache())
+    assert transcribe.model_is_cached("cohere-transcribe-2.0-nano")
+    assert not transcribe.model_is_cached("large-v3")

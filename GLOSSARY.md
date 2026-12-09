@@ -28,8 +28,18 @@ A Transcript kept in the Audio language, in the words the speaker used.
 **Aligner**:
 A model that supplies timings for a Transcript when the Engine itself produces none.
 
+**Word timestamps**:
+Per-word (start, end) an Engine returns for its own Transcript — 10 ms steps in
+Cohere Transcribe 2. These say when someone spoke; they are where a Cue may end.
+_Avoid_: forced alignment (the technique, not the output)
+
 **Chunk**:
 One window of audio handed to a single Engine call, sized to the largest the Engine can take.
+
+**Transcript text**:
+The words the Engine heard, read out of its own output. The Aligner's per-word
+strings are timings only: they drop characters that merged during alignment, so a
+Cue built from them loses syllables (and a Glossary stops matching).
 
 **Language ID**:
 Deciding the Audio language instead of being told it.
@@ -43,6 +53,11 @@ _Avoid_: output language, subtitle lang
 **Cue**:
 One timed line of a finished subtitle file.
 _Avoid_: caption, entry, line, segment
+
+**Cue splitter**:
+The rules that turn Word timestamps into Cues: cut on a pause, on a sentence end,
+or when the Cue would be too long to read in the time it is on screen.
+_Avoid_: segmentation (an Engine's own segments, which a Word-timestamp Engine does not give)
 
 **Wrap**:
 Breaking a Cue's text between its lines, without changing any word.
@@ -99,3 +114,5 @@ The OpenAI-compatible address a Served Translator answers on
 
 **Models folder**:
 The volume the weights are downloaded into, one subfolder per model, so a model can be deleted without touching the others.
+The GGUFs a Served Translator loads live in `./models/hy-mt3`; Engine and in-process
+weights in `$HF_HOME` (`/app/models` in the container, both mounted from the host).

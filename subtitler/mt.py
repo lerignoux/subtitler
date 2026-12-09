@@ -49,10 +49,12 @@ MODELS: dict[str, Gguf] = {
     ),
 }
 
-# Where the GGUFs live: what the image mounts (/app/models) and, on a host run,
-# SUBTITLER_MT_MODELS_DIR. Read when asked, not at import, so a test can point it
-# somewhere else.
-MODELS_DIR = "/app/models"
+# Where the GGUFs live. Default is the repo's own models dir (gitignored, and the
+# path docker-compose.mt.yml mounts into the llama.cpp container as /models), so one
+# `subtitler mt get` on the host is also what the container sees. In the image the
+# package sits at /app/subtitler, which resolves to /app/models/hy-mt3 — the same
+# host directory through the bind mount.
+MODELS_DIR = str(Path(__file__).resolve().parent.parent / "models" / "hy-mt3")
 DEFAULT_MODELS_DIR = Path(MODELS_DIR)
 
 # Where llama.cpp's llama-server lives. Built from source or from a package, the

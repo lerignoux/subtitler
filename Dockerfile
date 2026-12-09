@@ -37,6 +37,12 @@ COPY subtitler/ ./subtitler/
 # for CUDA STT and a slim image has nothing providing it.
 ARG WITH_GPU=1
 ARG WITH_TRANSLATE=1
+# The Cohere Transcribe 2 STT models load with transformers, and cohere_asr_v2 is on
+# transformers main only, not in a release. Off by default: main is a moving target,
+# and --no-deps is what keeps the pinned torch/torchaudio pair from being pulled
+# apart by it. Without this the models are still listed, they just answer with the
+# install hint instead of transcribing.
+ARG WITH_COHERE_MAIN=0
 RUN --mount=type=cache,target=/root/.cache/uv uv pip install -r requirements.txt
 RUN --mount=type=cache,target=/root/.cache/uv if [ "$WITH_GPU" = "1" ]; then \
       uv pip install -r requirements-gpu.txt; \
@@ -47,6 +53,9 @@ RUN --mount=type=cache,target=/root/.cache/uv if [ "$WITH_TRANSLATE" = "1" ]; th
       else \
         uv pip install --index-url https://download.pytorch.org/whl/cpu torch torchaudio; \
         uv pip install -r requirements-translate.txt; \
+      fi; \
+      if [ "$WITH_COHERE_MAIN" = "1" ]; then \
+        uv pip install --no-deps "transformers @ git+https://github.com/huggingface/transformers"; \
       fi; \
     fi
 RUN --mount=type=cache,target=/root/.cache/uv uv pip install --no-deps -e .

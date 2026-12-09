@@ -39,6 +39,11 @@ def test_health_reports_device_models_and_wasm(client):
     assert body["ok"] is True
     assert body["device"].startswith(("cpu/", "cuda/"))
     assert "large-v3" in body["models"]
+    # the picker has to say which engine loads what, and preselect the same thing
+    # the CLI would with no --model
+    assert any(m["engine"] == "cohere" for m in body["stt_models"])
+    assert all(m["why"] for m in body["stt_models"])
+    assert body["default_model"] in body["models"]
     assert "zh" in body["subtitle_languages"]
     assert isinstance(body["wasm"], bool)
     assert body["ffmpeg"] == {"ok": True, "error": ""}
@@ -162,3 +167,14 @@ def test_web_ui_is_served(client):
     assert "subtitler" in client.get("/").text
     for path in ("/app.js", "/style.css", "/ffmpeg-ops.js", "/ffmpeg-client.js"):
         assert client.get(path).status_code == 200
+
+
+def test_the_model_picker_names_the_engine_of_each_model():
+    """The UI listed four bare whisper names, which is how "which of these is the
+    Cohere one, and should I care" starts. The list comes from the API, grouped."""
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text()
+    assert "stt_models" in js, "the picker reads the list the API builds, not a copy"
+    assert "Cohere Transcribe 2" in js and "Whisper" in js, "group by engine"
+    assert "optgroup" in js and ".title" in js, "the why shows in the picker"

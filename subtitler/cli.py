@@ -7,9 +7,10 @@ import sys
 from pathlib import Path
 
 from .config import (AUDIO_LANGS, COHERE_MODELS, DEFAULT_MODEL, MODELS, SUB_LANGS,
-                     cuda_status, detect_device)
+                     cuda_status, detect_device, stt_models)
 from .translate import is_served, ready as translator_ready
 from .translate import model_id as translator_id
+from .transcribe import cohere_ready, default_model
 
 SUBCOMMANDS = {"serve", "info", "mt"}
 
@@ -21,10 +22,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("inputs", nargs="*", help="video or audio files")
     p.add_argument("-o", "--out", default=None, help="output dir (default: next to input)")
-    p.add_argument("-m", "--model", default=DEFAULT_MODEL,
-                   choices=[*sorted(MODELS), *sorted(COHERE_MODELS)],
-                   help=f"STT model: whisper size, or a Cohere Transcribe 2 name "
-                        f"({', '.join(sorted(COHERE_MODELS))}); default {DEFAULT_MODEL}")
+    p.add_argument("-m", "--model", default=default_model(),
+                   choices=[m["model"] for m in stt_models()],
+                   help=f"STT model: a Cohere Transcribe 2 name (recommended: "
+                        f"{', '.join(COHERE_MODELS)}), or a whisper size "
+                        f"({', '.join(MODELS)}); default {default_model()}")
     p.add_argument("-l", "--language", default="auto", choices=AUDIO_LANGS,
                    help="spoken language (default auto-detect)")
     p.add_argument("-s", "--sub-lang", default=None, choices=SUB_LANGS,
@@ -171,10 +173,12 @@ def main(argv: list[str] | None = None) -> int:
         from .mt import models_dir
         from .transcribe import weights_dir
 
-        for name, note in MODELS.items():
-            print(f"  {name:<16} {note}")
-        for name, note in COHERE_MODELS.items():
-            print(f"  {name:<24} {note}")
+        for m in stt_models():
+            mark = " (default)" if m["model"] == default_model() else ""
+            print(f"  {m['model']:<28} {m['engine']:<7} {m['why']}{mark}")
+        if not cohere_ready():
+            print("  note: the cohere models need transformers from git main, where "
+                  "cohere_asr_v2 lives (--build-arg WITH_COHERE_MAIN=1)")
         print(f"  weights in: {weights_dir()} (set HF_HOME to move them)")
         print(f"audio languages: {', '.join(AUDIO_LANGS)}")
         print(f"subtitle languages: {', '.join(SUB_LANGS)}")

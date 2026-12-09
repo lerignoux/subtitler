@@ -16,11 +16,11 @@ from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadF
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .config import (AUDIO_LANGS, DEFAULT_MODEL, MAX_UPLOAD_BYTES, MODELS, MT_SERVER, SUB_LANGS,
-                     cuda_status, detect_device, font_for)
+from .config import (AUDIO_LANGS, MAX_UPLOAD_BYTES, MT_SERVER, SUB_LANGS,
+                     cuda_status, detect_device, font_for, stt_models)
 from .media import check_tools
 from .pipeline import run
-from .transcribe import model_is_cached
+from .transcribe import default_model, model_is_cached
 from .translate import is_served as translator_served
 from .translate import model_id as translator_id
 from .translate import ready as translator_ready
@@ -61,8 +61,9 @@ def health():
     gpu_ok, gpu_reason = cuda_status()
     return {"ok": True, "device": f"{dev}/{ct}", "ffmpeg": {"ok": ffmpeg_ok, "error": ffmpeg_error},
             "cuda": {"ok": gpu_ok, "reason": gpu_reason},
-            "models": list(MODELS),
-            "default_model": DEFAULT_MODEL, "audio_languages": AUDIO_LANGS,
+            "models": [m["model"] for m in stt_models()],
+            "stt_models": stt_models(),
+            "default_model": default_model(), "audio_languages": AUDIO_LANGS,
             "subtitle_languages": SUB_LANGS,
             "translator": translator_id(),
             "translator_server": MT_SERVER or None,
@@ -77,7 +78,7 @@ def health():
 def transcribe_endpoint(
     background: BackgroundTasks,
     file: UploadFile = File(...),
-    model: str = Form(DEFAULT_MODEL),
+    model: str = Form(default_model()),
     language: str = Form("auto"),
     sub_lang: str = Form(""),
     formats: str = Form("srt,vtt,json"),

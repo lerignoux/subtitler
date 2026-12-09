@@ -44,6 +44,15 @@ def test_torch_and_torchaudio_are_pinned_to_the_same_version():
     assert pins["torch"] == pins["torchaudio"], "a mismatched pair fails to load the ops"
 
 
+def test_cohere_needs_a_transformers_build_and_says_so():
+    """cohere_asr_v2 is on transformers main only, so the image has to build it from
+    git — and --no-deps there is what keeps main from pulling its own torch over the
+    pinned torch/torchaudio pair."""
+    line = [ln for ln in DOCKERFILE.splitlines() if "git+https://github.com/huggingface" in ln]
+    assert line, "WITH_COHERE_MAIN must install transformers from git"
+    assert "--no-deps" in line[0], "transformers from main must not replace torch"
+
+
 def test_the_served_model_and_backend_are_variables():
     """Choosing 7b over 30b, and served over in-process, is a word in .env — not an
     edit to the compose file."""

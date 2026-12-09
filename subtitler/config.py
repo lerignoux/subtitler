@@ -18,10 +18,24 @@ DEFAULT_MODEL = "large-v3"
 # Cohere Transcribe 2 (apache-2.0, 14 languages, word-level timestamps at 10ms) is
 # what to reach for when whisper mishears the audio — it is also the forced aligner,
 # so a transcript can be timed against audio it already has.
+# STT models that are not whisper: loaded with transformers instead of CTranslate2.
+# Cohere Transcribe 2 (apache-2.0, 14 languages, word-level timestamps at 10ms) is
+# what to reach for when whisper mishears the audio — it is also the forced aligner,
+# so a transcript can be timed against audio it already has.
 COHERE_MODELS = {
-    "cohere-transcribe-2.0": "2B parameters, best accuracy (~9GB of RAM in bf16)",
     "cohere-transcribe-2.0-nano": "~1B parameters, the CPU-friendly one (~2GB of RAM)",
+    "cohere-transcribe-2.0": "2B parameters, best accuracy (~9GB of RAM in bf16)",
 }
+
+
+def stt_models() -> list[dict]:
+    """Every STT model on offer, the recommended ones first, with the engine that
+    loads it and the line the UI shows under the name. Whisper names next to
+    Cohere names is how a picker ends up looking like four sizes of the same thing.
+    """
+    return [{"model": m, "engine": "cohere", "why": why}
+            for m, why in COHERE_MODELS.items()] + [
+        {"model": m, "engine": "whisper", "why": why} for m, why in MODELS.items()]
 
 
 def stt_is_cohere(model: str) -> bool:

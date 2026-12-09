@@ -134,21 +134,36 @@ host needs the same paths exported, since it does not read `.env`.
 
 ### Speech to text
 
-`-m` picks it. Whisper (`Systran/faster-whisper-*`) is the default: `small` ships
-in the image, `large-v3` and `large-v3-turbo` must be downloaded. `-m
-cohere-transcribe-2.0` / `-nano` uses **Cohere Transcribe 2**, which is worth it
-when whisper is wrong on the accent or the language: on the Chinese interview that
-started this branch, whisper `small` wrote "Envie de voir" for 英伟达 while the nano
+The picker (UI dropdown, `-m`) lists every model with the engine that loads it, so a
+whisper size is never sitting next to a Cohere name unlabelled:
+
+| model | engine | what it is for |
+|---|---|---|
+| `cohere-transcribe-2.0-nano` | Cohere Transcribe 2 | ~1B params, ~2 GB RAM, the CPU-friendly one — the default when the image can load it |
+| `cohere-transcribe-2.0` | Cohere Transcribe 2 | 2B params, best accuracy, ~9 GB RAM in bf16 |
+| `large-v3` | Whisper (faster-whisper) | best multilingual whisper accuracy, ~5 GB VRAM in fp16 |
+| `large-v3-turbo` | Whisper | ~6x faster, slightly less accurate, ~3 GB VRAM |
+| `medium` | Whisper | CPU-friendly fallback |
+| `small` | Whisper | fast, low quality |
+
+Whisper ships `small` in the image and needs a download for the `large-v3` pair.
+**Cohere Transcribe 2** is the one to reach for when whisper is wrong on the accent or
+the language: on the Chinese interview that started this branch, whisper `small` wrote
+"Envie de voir" for 英伟达 while the nano
 checkpoint (~1 GB, ~30 s for 87 s of audio, on CPU) wrote the whole dialogue. It
 also returns **word timestamps** (10 ms), which the cue splitter uses to cut cues on
 pauses and sentence ends instead of trusting whisper's own segments.
 
+
+`subtitler info` prints the whole list and which one it would pick by default.
+
 Two things to know before using it:
 
-- `cohere_asr_v2` is not in a transformers release yet: `uv pip install
-  "transformers[torch,audio] @ git+https://github.com/huggingface/transformers"`. The
-  image installs a transformers release, so today this STT model is a host/venv
-  install (the Dockerfile does not clone main).
+- `cohere_asr_v2` is not in a transformers release yet, so the image has to build it
+  from git: `docker compose build --build-arg WITH_COHERE_MAIN=1` — the `--no-deps` in
+  that line is what keeps transformers main from pulling its own torch over the pinned
+  torch/torchaudio pair. Built without it the two models are still listed, but asking
+  for one answers with what to install, and the default stays `large-v3`.
 - `align_word_timestamps` is a torchaudio op, and torchaudio only ever has a build
   for one torch: `requirements-translate.txt` pins the pair to 2.11 because none
   exists past it. Install both from the same index (`torch torchaudio`) or the ops
@@ -180,6 +195,8 @@ with it. On a machine with a few GB free the image build dies halfway through th
 (`Failed to copy ... No space left on device`), so with no GPU the torch wheel comes
 from `https://download.pytorch.org/whl/cpu` instead (~200MB, 780MB unpacked). The
 in-process translator and the `cohere-transcribe` STT models both run fine on CPU.
+(`WITH_TRANSLATE=0` skips torch, torchaudio and transformers entirely — no fr/zh
+subtitles, no Cohere Engines.)
 
 `/api/health` reports `cuda: {ok, reason}`. A GPU that cannot load cuBLAS is
 reported as `cpu`, and a job that hits it falls back to `cpu/int8` and says so in

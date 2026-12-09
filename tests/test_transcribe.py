@@ -209,3 +209,48 @@ def test_a_cohere_name_is_a_repo_not_a_whisper_size(monkeypatch):
     monkeypatch.setattr(huggingface_hub, "scan_cache_dir", lambda: Cache())
     assert transcribe.model_is_cached("cohere-transcribe-2.0-nano")
     assert not transcribe.model_is_cached("large-v3")
+
+
+def test_the_picker_lists_every_stt_model_with_its_engine():
+    """The UI had four whisper names and no hint which is which. Cohere first: it is
+    what to reach for, and a bare `small` next to `cohere-transcribe-2.0-nano` reads
+    like sizes of one model."""
+    from subtitler.config import COHERE_MODELS, MODELS, stt_models
+
+    listed = stt_models()
+    assert [m["model"] for m in listed][:2] == list(COHERE_MODELS)
+    assert {m["model"] for m in listed} == set(MODELS) | set(COHERE_MODELS)
+    assert [m["engine"] for m in listed] == (
+        ["cohere"] * len(COHERE_MODELS) + ["whisper"] * len(MODELS))
+    assert all(m["why"] for m in listed), "a name with no note says nothing to pick from"
+
+
+def test_the_default_is_a_cohere_model_when_this_install_can_load_it(monkeypatch):
+    from subtitler.config import COHERE_MODELS, DEFAULT_MODEL
+
+    monkeypatch.setattr(transcribe, "_COHERE_READY", True)
+    assert transcribe.default_model() in COHERE_MODELS
+    assert transcribe.default_model() == "cohere-transcribe-2.0-nano", "the CPU-friendly one"
+
+    monkeypatch.setattr(transcribe, "_COHERE_READY", False)
+    assert transcribe.default_model() == DEFAULT_MODEL
+
+
+def test_the_cohere_capability_is_asked_once_and_never_raises(monkeypatch):
+    """cohere_asr_v2 is on transformers main only; an install without transformers
+    at all must answer no, not blow up in /api/health."""
+    monkeypatch.setattr(transcribe, "_COHERE_READY", None)
+    assert isinstance(transcribe.cohere_ready(), bool)
+    again = transcribe.cohere_ready()
+    monkeypatch.setattr(transcribe, "_COHERE_READY", None)
+    assert again == transcribe.cohere_ready()
+
+
+def test_a_missing_cohere_backend_names_the_install_it_needs(monkeypatch):
+    """Picking cohere-transcribe-2.0-nano on a release transformers used to fail with
+    "Unrecognized model": the hint has to say what to install."""
+    monkeypatch.setattr(transcribe, "_COHERE_READY", False)
+    with pytest.raises(RuntimeError) as exc:
+        transcribe.load_cohere("cohere-transcribe-2.0-nano")
+    assert "git+https://github.com/huggingface/transformers" in str(exc.value)
+    assert "WITH_COHERE_MAIN" in str(exc.value)

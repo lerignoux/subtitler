@@ -8,7 +8,9 @@ then that text written out or burned into the video.
 ### Speech in
 
 **Engine (ASR engine)**:
-A model that turns audio into timed text.
+A model that turns audio into timed text. The picker offers two families: Whisper
+(faster-whisper, CTranslate2) and Cohere Transcribe 2 (transformers), each listed
+with what it is good at; `subtitler info` prints them and the default.
 _Avoid_: backend, STT model, service, recognizer
 
 **Audio language**:

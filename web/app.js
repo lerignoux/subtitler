@@ -5,16 +5,30 @@ const $ = (s) => document.querySelector(s);
 let health = null;
 let objectUrls = [];
 
+// Which STT backend loads a model: whisper names sitting next to Cohere names is
+// how the picker looked like four sizes of one thing. The reason each is worth
+// picking goes in the option's title, so the choice is legible before it runs.
+const STT_ENGINES = {cohere: 'Cohere Transcribe 2 (word timestamps, best for names)',
+                     whisper: 'Whisper (faster-whisper)'};
+
 async function init() {
   try {
     health = await (await fetch('/api/health')).json();
     $('#device').textContent = health.device;
     const sel = $('#model');
-    for (const m of health.models) {
+    let group = null, engine = null;
+    for (const m of health.stt_models) {
+      if (m.engine !== engine) {
+        engine = m.engine;
+        group = document.createElement('optgroup');
+        group.label = STT_ENGINES[engine] || engine;
+        sel.appendChild(group);
+      }
       const o = document.createElement('option');
-      o.value = m;
-      o.textContent = m + (m === health.default_model ? ' (default)' : '');
-      sel.appendChild(o);
+      o.value = m.model;
+      o.textContent = m.model + (m.model === health.default_model ? ' (default)' : '');
+      o.title = `${STT_ENGINES[m.engine] || m.engine}: ${m.why}`;
+      group.appendChild(o);
     }
     sel.value = health.default_model;
   } catch (e) {

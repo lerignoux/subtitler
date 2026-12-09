@@ -30,11 +30,13 @@ import json
 import re
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 from .config import (
     LANG_NAMES,
     MODEL_DOWNLOAD_HINT,
     MT_CONTEXT_CUES,
+    MT_GLOSSARY,
     MT_MODEL,
     MT_SERVER,
     MT_SERVER_HINT,
@@ -48,6 +50,7 @@ _MODEL_ID = None               # configure()d model, None = config default
 _CONTEXT = None                # configure()d context window, None = config default
 _SERVER = MT_SERVER            # configure()d endpoint, "" = the in-process model
 _SERVER_NAME = None            # name the served translator reports
+_GLOSSARY = None               # configure()d term list, None = the config default
 
 MAX_NEW_TOKENS = 256          # one cue is at most ~30s of speech
 SYSTEM = (
@@ -60,6 +63,12 @@ DEFAULT_MT = ("Translate the following text into `{lang}`. Note that you should 
               "output the translated result without any additional explanation:")
 MT_WITH_CONTEXT = ("Please translate the following text into `{lang}`, taking the provided "
                    "background information into consideration.")
+# ... and the "Terminology" one, which comes first: the same instruction with a few
+# `{term} translates to {translation}` lines above it. Hy-MT3 obeys those lines; it
+# does not obey a glossary we asked it to "keep in mind".
+MT_TERMS = ("Reference the following translations:\n{terms}\n\n"
+            "Translate the following text into `{lang}`. Note that you must only output "
+            "the translated result without any additional explanation:")
 # A served translator that loses the plot rewrites its own prompt, answers for its
 # neighbours, or wraps the cue in markdown. All of those carry the prompt's words.
 LEAKY = re.compile(r"\b(background|context\w*|traduction|traduis\w*|translation|"
@@ -105,14 +114,15 @@ def ready() -> bool:
 
 
 def configure(model: str | None = None, context: int | None = None,
-              server: str | None = None):
-    """Which translator this run uses (--mt-model / --mt-context / --mt-server).
+              server: str | None = None, glossary: str | None = None):
+    """Which translator this run uses (--mt-model / --mt-context / --mt-server /
+    --mt-glossary).
 
     None means "the config default", so a job that does not ask is not affected by
     the job before it. Switching translator drops the loaded weights: only one
     translator is ever resident.
     """
-    global _MODEL_ID, _CONTEXT, _TOK, _MODEL, _SERVER, _SERVER_NAME
+    global _MODEL_ID, _CONTEXT, _TOK, _MODEL, _SERVER, _SERVER_NAME, _GLOSSARY
     url = server if server is not None else _SERVER
     wanted = model or (None if url else MT_MODEL)
     if url != _SERVER or (wanted or None) != (_MODEL_ID or None):
@@ -121,10 +131,49 @@ def configure(model: str | None = None, context: int | None = None,
     _SERVER = url
     _MODEL_ID = wanted
     _CONTEXT = MT_CONTEXT_CUES if context is None else context
+    _GLOSSARY = _read_glossary(glossary if glossary is not None else MT_GLOSSARY)
 
 
 def _context() -> int:
     return _CONTEXT if _CONTEXT is not None else MT_CONTEXT_CUES
+
+
+def _read_glossary(spec: str | None) -> list[tuple[str, str]] | None:
+    """`term` and its translation, one per line, `tab` (or `=`) between them.
+
+    None is "no glossary set": the config default. A path that is not there is an
+    error, because a glossary that silently stopped existing is a run where the
+    names went back to being syllables.
+    """
+    if spec is None:
+        spec = MT_GLOSSARY
+    if not spec:
+        return []
+    path = Path(spec).expanduser()
+    if not path.is_file():
+        raise FileNotFoundError(f"translator glossary {path} is not a file "
+                                "(SUBTITLER_MT_GLOSSARY / --mt-glossary)")
+    terms = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        sep = "\t" if "\t" in line else "=" if "=" in line else None
+        if sep is None:
+            continue
+        src, _, tgt = line.partition(sep)
+        if src.strip() and tgt.strip():
+            terms.append((src.strip(), tgt.strip()))
+    return terms
+
+
+def _terms(cue: str) -> list[str]:
+    """The glossary lines worth showing: only the terms this cue contains.
+
+    Dumpting the whole list in the prompt makes the 1.8B answer with the list.
+    """
+    return [f"{src} translates to {tgt}" for src, tgt in (_GLOSSARY or [])
+            if src in cue]
 
 
 def _load():
@@ -190,6 +239,10 @@ def prompt(segments: list[Segment], i: int, src: str, tgt: str) -> str:
     parts = [f"The subtitles are {_language(src)} subtitles.",
              f"Translate the last line into {LANG_NAMES[tgt]}.",
              "Keep names, numbers and register as they are."]
+    terms = _terms(segments[i].text)
+    if terms:
+        parts.append("Use these translations of names and terms:")
+        parts += terms
     if before:
         parts.append("Spoken just before:")
         parts += before
@@ -218,15 +271,26 @@ def served_prompt(segments: list[Segment], i: int, src: str, tgt: str) -> str:
     before, after = _neighbours(segments, i)
     cue = segments[i].text.strip()
     lang = LANG_NAMES[tgt]
+    terms = _terms(cue)
+    terms = MT_TERMS.format(terms="\n".join(terms), lang=lang) + "\n\n" if terms else ""
     if not (before or after):
-        return DEFAULT_MT.format(lang=lang) + "\n\n" + cue
-    return ("Background information: " + " ".join(before + after) + "\n\n"
+        return terms + DEFAULT_MT.format(lang=lang) + "\n\n" + cue
+    return (terms + "Background information: " + " ".join(before + after) + "\n\n"
             + MT_WITH_CONTEXT.format(lang=lang) + "\n\n" + cue)
 
 
-def served_default(tgt: str) -> str:
-    """The smallest prompt there is: what a cue that came out wrong is retried with."""
-    return DEFAULT_MT.format(lang=LANG_NAMES[tgt])
+def served_default(tgt: str, cue: str = "") -> str:
+    """The smallest prompt there is: what a cue that came out wrong is retried with.
+
+    The glossary goes on the retry too — a cue was mistranslated because of the
+    term, so dropping the term from the second attempt fixes nothing. The cue itself
+    is what the caller appends.
+    """
+    base = DEFAULT_MT.format(lang=LANG_NAMES[tgt])
+    terms = _terms(cue)
+    if not terms:
+        return base
+    return MT_TERMS.format(terms="\n".join(terms), lang=LANG_NAMES[tgt])
 
 
 def _get(url: str, timeout: float = 300) -> dict:
@@ -362,5 +426,5 @@ def _served_cue(segments: list[Segment], i: int, src: str, tgt: str) -> str:
     reply = _chat(served_prompt(segments, i, src, tgt), lang)
     if not _leaked(reply, cue):
         return reply
-    retry = _chat(served_default(tgt) + "\n\n" + cue, lang)
+    retry = _chat(served_default(tgt, cue) + "\n\n" + cue, lang)
     return retry if not _leaked(retry, cue) or len(retry) < len(reply) else reply

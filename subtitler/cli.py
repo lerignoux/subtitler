@@ -11,7 +11,7 @@ from .config import (AUDIO_LANGS, DEFAULT_MODEL, MODELS, SUB_LANGS, cuda_status,
 from .translate import is_served, ready as translator_ready
 from .translate import model_id as translator_id
 
-SUBCOMMANDS = {"serve", "info"}
+SUBCOMMANDS = {"serve", "info", "mt"}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -47,6 +47,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "endpoint (llama.cpp's llama-server, vLLM) serving e.g. Hy-MT3")
     p.add_argument("--mt-context", type=int, default=None, metavar="N",
                    help="cues before/after each cue that the translator sees (default 2)")
+    p.add_argument("--mt-glossary", default=None, metavar="FILE",
+                   help="file of `term<TAB>translation` lines the translator is told to "
+                        "use (names the smaller sizes hear as syllables)")
     p.add_argument("--json", action="store_true", help="print the result as JSON")
     return p
 
@@ -57,6 +60,69 @@ def serve_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--jobs-dir", default="jobs")
     return p
+
+
+def mt_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="subtitler mt",
+        description="the Hy-MT3 translator served over HTTP: pick a model, get it, serve it",
+    )
+    sub = p.add_subparsers(dest="mt_cmd", metavar="CMD")
+    sub.add_parser("list", help="what models there are and which are on disk")
+    get = sub.add_parser("get", help="download one model's GGUF")
+    get.add_argument("name", metavar="NAME")
+    get.add_argument("--dest", default=None, help="where the GGUF goes (default: the models dir)")
+    serve = sub.add_parser("serve", help="run llama-server for one model")
+    serve.add_argument("name", metavar="NAME")
+    serve.add_argument("--port", type=int, default=8083)
+    serve.add_argument("--threads", type=int, default=0, help="CPU threads (default: all)")
+    serve.add_argument("--gpu", action="store_true", help="offload every layer to the GPU")
+    serve.add_argument("--print", action="store_true", help="print the command, do not run it")
+    return p
+
+
+def _mt(argv: list[str]) -> int:
+    """`subtitler mt list|get|serve` — see subtitler/mt.py."""
+    from . import mt
+
+    args = mt_parser().parse_args(argv or ["list"])
+    cmd = getattr(args, "mt_cmd", None) or "list"
+    try:
+        return _mt_cmd(args, cmd, mt)
+    except KeyError as e:
+        print(e.args[0], file=sys.stderr)
+        return 2
+    except FileNotFoundError as e:
+        print(f"{e}: install the downloader with `uv pip install huggingface_hub`", file=sys.stderr)
+        return 1
+
+
+def _mt_cmd(args, cmd: str, mt) -> int:
+    import shlex
+    import subprocess
+
+    if cmd == "list":
+        print(f"models dir: {mt.models_dir()}")
+        for name in mt.MODELS:
+            print("  " + mt.summary(name))
+        print(f"serve with: subtitler mt serve NAME --port 8083")
+        return 0
+    if cmd == "get":
+        cmd = mt.download(args.name, Path(args.dest) if args.dest else None)
+        print(" ".join(cmd))
+        return subprocess.call(cmd)
+    if cmd == "serve":
+        if not args.print and not mt.present(args.name):
+            print(f"{mt.path(args.name)} is not there; run: subtitler mt get {args.name}",
+                  file=sys.stderr)
+            return 1
+        cmd = mt.serve(args.name, args.port, args.threads, args.gpu)
+        if args.print:
+            print(shlex.join(cmd))
+            return 0
+        print(" ".join(cmd))
+        return subprocess.call(cmd)
+    return 1
 
 
 def _progress(done: float, total: float) -> None:
@@ -85,6 +151,9 @@ def main(argv: list[str] | None = None) -> int:
         run_server(args.host, args.port, args.jobs_dir)
         return 0
 
+    if argv and argv[0] == "mt":
+        return _mt(argv[1:])
+
     if argv and argv[0] == "info":
         dev, ct = detect_device()
         translator_state = ("served and reachable" if is_served() and translator_ready()
@@ -101,6 +170,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"audio languages: {', '.join(AUDIO_LANGS)}")
         print(f"subtitle languages: {', '.join(SUB_LANGS)}")
         print(f"translator: {translator_id()} ({translator_state})")
+        from . import mt
+
+        print(f"  served models ({mt.models_dir()}):")
+        for name in mt.MODELS:
+            print(f"    {mt.summary(name)}")
         return 0
 
     args = build_parser().parse_args(argv)
@@ -140,6 +214,7 @@ def main(argv: list[str] | None = None) -> int:
                     keep_audio=args.keep_audio,
                     translate_model=args.mt_model, translate_context=args.mt_context,
                     translate_server=args.mt_server,
+                    translate_glossary=args.mt_glossary,
                     progress=None if args.json else _progress,
                     stage=None if args.json else (lambda msg: print(f"  {msg}...")),
                 )

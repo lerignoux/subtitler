@@ -1,10 +1,20 @@
-# optional: only needed for fr / zh subtitle output (--sub-lang fr|zh)
+# optional: only needed for fr / zh subtitle output (--sub-lang fr|zh), and for the
+# cohere-transcribe STT models (config.COHERE_MODELS), which load with transformers.
 # The translator is a chat model, not an NMT model: each cue is translated with the
 # cues around it as context (MT_MODEL / MT_CONTEXT_CUES in subtitler/config.py).
 # translate.py works on transformers 4.57 (the pin qwen-asr forces on the qwen3-asr
-# branch) and on 5.x, so there is no upper pin here.
-transformers>=4.57
+# branch) and on 5.x, so there is no upper pin here. cohere_asr_v2 is only on
+# transformers main (5.28.0.dev0) as of 5.27, so that STT model wants
+# `uv pip install "transformers[torch,audio] @ git+https://github.com/huggingface/transformers"`.
 # apply_chat_template renders the model's chat template with jinja2; transformers
 # does not declare it and fails with "apply_chat_template requires jinja2".
 jinja2>=3.1
+# PyPI's linux torch IS the CUDA build: ~1GB of wheels, ~6GB unpacked once the
+# nvidia-*-cu13 deps come with it. On a box with no GPU (and on a disk with a few GB
+# free) install from the CPU index instead — ~200MB, 780MB unpacked, and the Cohere
+# STT and the in-process translator both run on CPU:
+#   uv pip install --index-url https://download.pytorch.org/whl/cpu torch
+#   uv pip install -r requirements-translate.txt
+# (the Dockerfile does exactly that when built with --build-arg WITH_GPU=0).
 torch>=2.3
+

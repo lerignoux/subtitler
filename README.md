@@ -53,6 +53,12 @@ Two of them, and one flag picks between them:
 Whichever one ran is what `GET /api/health` and `python -m subtitler.cli info`
 report, because "the translation did not change" usually means old code is running.
 
+Both are fed Hy-MT3's own task instructions, and `--mt-glossary FILE` /
+`SUBTITLER_MT_GLOSSARY` feeds its **Terminology** one: a file of
+`term<TAB>translation` lines, of which only the ones a cue contains go into that
+cue's prompt. That is where the names live — Nvidia, Jansen — which the smaller
+sizes otherwise hear as syllables (英伟达 became "je", 简硬 became "Jian-Rou").
+
 ## Run with Docker
 
 ```bash
@@ -65,7 +71,7 @@ Podman works too, the image uses no BuildKit-only features:
 podman-compose up --build -d      # or: COMPOSE="podman-compose" ./tests/smoke.sh
 ```
 
-- `docker-compose.override.yml` is local (gitignored): copy `docker-compose.override.yml.tpl`
+- `docker-compose.override.yml` is local (gitignored): copy `docker-compose.override.tpl.yml`
   for the build proxy, the NVIDIA GPU block and the host model cache.
 
 ## Serving the translator (Hy-MT3)
@@ -74,16 +80,25 @@ podman-compose up --build -d      # or: COMPOSE="podman-compose" ./tests/smoke.s
 container never sees its weights:
 
 ```bash
-hf download tencent/Hy-MT3-30B-A3B-GGUF Hy-MT3-30B-A3B-Q4_K_M.gguf --local-dir ./models/hy-mt3
+subtitler mt get 30b                       # hf download, but the name is the model
 docker compose -f docker-compose.yml -f docker-compose.mt.yml up -d
 docker compose exec subtitler python -m subtitler.cli info   # translator: Hy-MT3-30B-A3B-Q4_K_M.gguf (served and reachable)
 ```
 
-Or, on the host, any OpenAI-compatible server on a port and one flag:
+Or, on the host, one command for the server and one flag for the run:
 
 ```bash
-llama-server -m Hy-MT3-30B-A3B-Q4_K_M.gguf --jinja -c 8192 -t 8 --port 8080
+subtitler mt serve 30b --port 8080
 subtitler interview.opus -s fr --mt-server http://127.0.0.1:8080
+```
+
+`subtitler mt list` prints the names, sizes and which are on disk; `subtitler mt serve NAME --print` prints the `llama-server` command it would run (`-ngl 0` keeps every layer on the CPU, `--jinja` renders Hy-MT3's chat template, `-c 8192` is what the model card states) instead of running it, and `--gpu` offloads them instead.
+
+And when the interview is full of names, tell the translator what they become:
+
+```bash
+printf '英伟达\tNvidia\n简硬\tJian-Rou\n' > terms.tsv
+subtitler interview.opus -s fr --mt-server http://127.0.0.1:8080 --mt-glossary terms.tsv
 ```
 
 Sizes, and what they cost (30B-A3B has ~3B active parameters, so CPU-only is
@@ -91,10 +106,10 @@ usable: ~10 tokens/s, ~3 s per cue):
 
 | build | RAM | note |
 |---|---|---|
-| Hy-MT3-30B-A3B-Q4_K_M | 19.5 GB | what to run if you have it: correct names, numbers, idioms |
-| Hy-MT3-30B-A3B-IQ2 | 13 GB | saves 6 GB and starts losing words — not worth it |
-| Hy-MT3-7B-Q4_K_M | 5.1 GB | the one to run on a small machine, still a real translator |
-| Hy-MT3-1.8B-Q4_K_M | 1.4 GB | fast, and needs the leak guard below to behave |
+| `30b` (Hy-MT3-30B-A3B-Q4_K_M) | 19.5 GB | what to run if you have it: correct names, numbers, idioms |
+| `30b-iq2` (Hy-MT3-30B-A3B-IQ2) | 13 GB | saves 6 GB and starts losing words — not worth it |
+| `7b` (Hy-MT3-7B-Q4_K_M) | 5.1 GB | the one to run on a small machine, still a real translator |
+| (Hy-MT3-1.8B-Q4_K_M) | 1.4 GB | fast, and needs the leak guard below to behave |
 
 What the served prompt looks like is not a free choice: it is the instruction the
 model was trained on, copied out of its model card. The small sizes (1.8B, and
@@ -116,6 +131,13 @@ so it no longer provides it. That wheel is ~600MB — use `--build-arg WITH_GPU=
 for a slim CPU-only image, or mount the host's CUDA 12 libraries instead (the
 override template shows both).
 
+`WITH_GPU=0` also picks the **CPU torch**, because PyPI's linux `torch` wheel *is*
+the CUDA build: ~1GB of wheels, ~6GB unpacked once the `nvidia-*-cu13` deps come
+with it. On a machine with a few GB free the image build dies halfway through that
+(`Failed to copy ... No space left on device`), so with no GPU the torch wheel comes
+from `https://download.pytorch.org/whl/cpu` instead (~200MB, 780MB unpacked). The
+in-process translator and the `cohere-transcribe` STT models both run fine on CPU.
+
 `/api/health` reports `cuda: {ok, reason}`. A GPU that cannot load cuBLAS is
 reported as `cpu`, and a job that hits it falls back to `cpu/int8` and says so in
 its result instead of dying.
@@ -133,7 +155,7 @@ environment:
   - NO_PROXY=localhost,127.0.0.1
 ```
 
-`docker-compose.override.yml.tpl` ships with this enabled. socks5 is fine for
+`docker-compose.override.tpl.yml` ships with this enabled. socks5 is fine for
 curl but python needs `pysocks`, so use the http proxy.
 
 Or skip the download altogether by fetching on the host into the mounted dir:
@@ -209,6 +231,7 @@ re-encodes the video with no text at all.
 | --- | --- |
 | `ffprobe: error while loading shared libraries: libquadmath.so.0` | partial apt install in the image; rebuild with `--no-cache`. `/api/health` reports it under `ffmpeg.error` |
 | `open() got an unexpected keyword argument 'metadata_errors'` | faster-whisper 1.2 needs `12.3 <= av < 19` (av 19 removed the kwarg, faster-whisper has no newer release). Rebuild with `--no-cache`; check with `podman-compose exec subtitler python3 -c "import av,faster_whisper;print(av.__version__, faster_whisper.__version__)"` |
+| `Failed to copy ... No space left on device` in `uv pip install -r requirements-translate.txt` | torch from PyPI is the CUDA build (~6GB unpacked with the nvidia cu13 deps). Build with `--build-arg WITH_GPU=0` for the CPU wheel (~780MB), and prune the build cache/store: the `--mount=type=cache,target=/root/.cache/uv` layer cache lives on the same disk |
 | `WARNING: Invalid HTTP request received` | something is speaking TLS to the plain HTTP port; open `http://127.0.0.1:8765` explicitly, or point your proxy at `proxy_pass http://127.0.0.1:8765;` |
 | `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but the image has no cuBLAS 12. Rebuild with `--build-arg WITH_GPU=1` (default) or mount the host libs; `subtitler info` prints why cuda is off |
 | `could not load Qwen/Qwen3-4B-Instruct-2507` or a job stuck at 0% "downloading … weights" | the container has no direct internet: runtime proxy in `docker-compose.override.yml` (see Network and model weights) or pre-download into `./models` |

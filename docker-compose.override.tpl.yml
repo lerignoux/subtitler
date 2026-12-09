@@ -1,5 +1,5 @@
 # Local machine overrides (not committed): copy to docker-compose.override.yml
-#   cp docker-compose.override.yml.tpl docker-compose.override.yml
+#   cp docker-compose.override.tpl.yml docker-compose.override.yml
 #
 # Two proxies, and they are not the same thing:
 #   build args   -> used while the image is built (apt, pip, tools/fetch_wasm.sh)

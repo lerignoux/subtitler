@@ -9,12 +9,14 @@
 # `info` must say "Hy-MT3-30B-A3B-Q4_K_M.gguf (served and reachable)". If it still
 # says Qwen, the app container never saw SUBTITLER_MT_SERVER.
 #
-# One download, on the host:
-#   hf download tencent/Hy-MT3-30B-A3B-GGUF Hy-MT3-30B-A3B-Q4_K_M.gguf \
-#       --local-dir ./models/hy-mt3
+# One download, on the host (the name is the model: 7b, 30b, 30b-iq2):
+#   subtitler mt get 30b
 # RAM: 19.5 GB for Q4_K_M. Not enough? tencent/Hy-MT3-7B-GGUF Q4_K_M wants 5.1 GB
 # and still beats an in-process Qwen at translation; the 30B IQ2 build wants 13 GB
 # but loses words, so prefer the 7B to a 30B built to fit.
+#
+# Serve the 7B instead of the 30B by naming its file:
+#   HY_MT3_FILE=Hy-MT3-7B-Q4_K_M.gguf docker compose -f docker-compose.yml -f docker-compose.mt.yml up -d
 services:
   subtitler:
     environment:
@@ -30,7 +32,7 @@ services:
     command:
       - llama-server
       - -m
-      - /models/Hy-MT3-30B-A3B-Q4_K_M.gguf
+      - /models/${HY_MT3_FILE:-Hy-MT3-30B-A3B-Q4_K_M.gguf}
       - --jinja        # the chat template comes from the model, do not replace it
       - -c
       - "8192"         # one cue plus the cues around it

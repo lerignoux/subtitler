@@ -51,7 +51,7 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
         device: str | None = None, compute_type: str | None = None,
         beam_size: int = 5, vad: bool = True, keep_audio: bool = False,
         translate_model: str | None = None, translate_context: int | None = None,
-        translate_server: str | None = None,
+        translate_server: str | None = None, translate_glossary: str | None = None,
         progress=None, stage=None) -> Result:
     """source -> wav -> whisper -> (optional translate) -> srt/vtt/json -> (optional burn).
 
@@ -69,7 +69,8 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
 
     # always configure: a job that does not ask for a translator must not inherit
     # the one the job before it chose
-    tr_mod.configure(translate_model, translate_context, translate_server)
+    tr_mod.configure(translate_model, translate_context, translate_server,
+                     translate_glossary)
     served = tr_mod.is_served()
 
     out_dir = Path(out_dir or source.parent).resolve()

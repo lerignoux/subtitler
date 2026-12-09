@@ -73,6 +73,13 @@ llama-server, vLLM). Its weights are not this container's problem, so it can be
 much bigger than the GPU.
 _Avoid_: remote translator (that is the CLI talking to another Subtitler)
 
+**Model name**:
+The `7b`, `30b`, `30b-iq2` in `subtitler mt serve NAME`: one name for a GGUF, its
+repo and its llama-server flags. Choosing a Translator size is a run-time choice
+(what the endpoint loads), never an import, so the pipeline never changes shape
+when the model does.
+_Avoid_: model path (a path is what a Model name resolves to, not what you type)
+
 **Background information**:
 The cues before and after a Cue, given to the Translator so word choice, ellipsis
 and register come out right. A window (`SUBTITLER_MT_CONTEXT`), not the whole file.

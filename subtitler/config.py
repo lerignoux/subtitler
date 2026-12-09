@@ -14,6 +14,20 @@ MODELS = {
 }
 DEFAULT_MODEL = "large-v3"
 
+# STT models that are not whisper: loaded with transformers instead of CTranslate2.
+# Cohere Transcribe 2 (apache-2.0, 14 languages, word-level timestamps at 10ms) is
+# what to reach for when whisper mishears the audio — it is also the forced aligner,
+# so a transcript can be timed against audio it already has.
+COHERE_MODELS = {
+    "cohere-transcribe-2.0": "2B parameters, best accuracy (~9GB of RAM in bf16)",
+    "cohere-transcribe-2.0-nano": "~1B parameters, the CPU-friendly one (~2GB of RAM)",
+}
+
+
+def stt_is_cohere(model: str) -> bool:
+    """Which STT backend a model name asks for."""
+    return model in COHERE_MODELS or model.startswith("cohere-transcribe")
+
 # Upload limit for the web API. Bigger files go through the CLI with --server,
 # which extracts the audio locally instead of shipping the whole video.
 MAX_UPLOAD_BYTES = int(os.environ.get("SUBTITLER_MAX_UPLOAD", 1024 ** 3))
@@ -28,6 +42,11 @@ SUB_LANGS = ["fr", "zh", "en"]
 # around each cue (see subtitler/translate.py). In-process model, ~8GB in bf16.
 MT_MODEL = os.environ.get("SUBTITLER_MT_MODEL") or "Qwen/Qwen3-4B-Instruct-2507"
 MT_CONTEXT_CUES = int(os.environ.get("SUBTITLER_MT_CONTEXT", 2))   # cues before/after
+
+# Hy-MT3's "Terminology" instruction: `term<TAB>translation` lines, one per line,
+# copied into the prompt of the cues that contain them. Names (Jansen, Nvidia) are
+# what the small sizes hear as syllables without them. Empty = no glossary.
+MT_GLOSSARY = os.environ.get("SUBTITLER_MT_GLOSSARY", "")
 
 # A translator served by another process: any OpenAI-compatible endpoint
 # (llama.cpp's llama-server, vLLM, SGLang). Set this and the weights leave this

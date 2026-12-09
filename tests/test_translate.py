@@ -512,3 +512,79 @@ def test_switching_to_a_server_forgets_the_in_process_weights(monkeypatch):
     translate.configure(server="")        # back to the in-process default
     translate.translate([Segment(0, 1, "hello")], "en", "fr")
     assert tok.loaded == 2, "the in-process translator loads again"
+
+
+# --- Hy-MT3's "Terminology" instruction: names the smaller sizes hear as syllables
+# (英伟达 → Nvidia). The glossary is a file of `term<TAB>translation` lines, and only
+# the terms a cue contains go into its prompt.
+
+GLOSS = "英伟达\tNvidia\n简硬\tJian-Rou\n老板\tle patron\n"
+
+
+def _gloss(tmp_path, text=GLOSS):
+    path = tmp_path / "terms.tsv"
+    path.write_text(text, encoding="utf-8")
+    return str(path)
+
+
+def test_terms_come_from_a_file_one_term_per_line(tmp_path, monkeypatch):
+    translate.configure(server="http://hy-mt3:8080", glossary=_gloss(tmp_path))
+
+    assert translate._terms("英伟达的股票") == ["英伟达 translates to Nvidia"]
+    assert translate._terms("nothing to see") == []
+
+
+def test_an_absent_glossary_says_so(tmp_path, monkeypatch):
+    with pytest.raises(FileNotFoundError, match="terms.tsv"):
+        translate.configure(server="http://hy-mt3:8080",
+                            glossary=str(tmp_path / "terms.tsv"))
+
+
+def test_the_glossary_hands_the_cue_to_the_instruction_it_self_wrote(tmp_path, monkeypatch):
+    """The card's own wording, not a paraphrase: `{term} translates to {translation}`
+    lines above the usual instruction."""
+    translate.configure(server="http://hy-mt3:8080", glossary=_gloss(tmp_path))
+    segs = [Segment(0, 1, "老板就是我"), Segment(1, 2, "英伟达的股票"),
+            Segment(2, 3, "今天很好")]
+    prompt = translate.served_prompt(segs, 1, "zh", "fr")
+
+    assert "英伟达 translates to Nvidia" in prompt
+    assert "老板 translates to le patron" not in prompt
+    assert prompt.splitlines()[-1] == "英伟达的股票"
+    assert "Reference the following translations:" in prompt
+    assert "Translate the following text into `French`" in prompt
+
+
+def test_the_glossary_survives_the_retry_for_a_leaked_cue(tmp_path, monkeypatch):
+    """The cue went wrong because of the term; dropping the term from the second
+    attempt would fix nothing."""
+    calls = []
+
+    def chatty(prompt_text, lang=None):
+        calls.append(prompt_text)
+        return "Traduction en français :" if len(calls) == 1 else "Jian-Rou."
+
+    monkeypatch.setattr(translate, "_chat", chatty)
+    translate.configure(server="http://hy-mt3:8080", glossary=_gloss(tmp_path))
+    out = translate.translate([Segment(0, 1, "简硬会用吗")], "zh", "fr")
+
+    assert out[0].text == "Jian-Rou."
+    assert len(calls) == 2
+    assert "简硬 translates to Jian-Rou" in calls[0]
+    assert "简硬 translates to Jian-Rou" in calls[1]
+
+
+def test_the_in_process_prompt_gets_the_terms_too(tmp_path, monkeypatch):
+    tok, _ = _stub(monkeypatch)
+    translate.configure(glossary=_gloss(tmp_path))
+    prompt = translate.prompt([Segment(0, 1, "英伟达的股票")], 0, "zh", "fr")
+
+    assert "英伟达 translates to Nvidia" in prompt
+
+
+def test_no_glossary_means_no_reference_block(tmp_path, monkeypatch):
+    translate.configure(server="http://hy-mt3:8080")
+
+    assert translate._terms("英伟达的股票") == []
+    prompt = translate.served_prompt([Segment(0, 1, "英伟达")], 0, "zh", "fr")
+    assert "Reference the following translations" not in prompt

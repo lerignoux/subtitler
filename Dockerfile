@@ -42,7 +42,12 @@ RUN --mount=type=cache,target=/root/.cache/uv if [ "$WITH_GPU" = "1" ]; then \
       uv pip install -r requirements-gpu.txt; \
     fi
 RUN --mount=type=cache,target=/root/.cache/uv if [ "$WITH_TRANSLATE" = "1" ]; then \
-      uv pip install -r requirements-translate.txt; \
+      if [ "$WITH_GPU" = "1" ]; then \
+        uv pip install -r requirements-translate.txt; \
+      else \
+        uv pip install --index-url https://download.pytorch.org/whl/cpu torch; \
+        uv pip install -r requirements-translate.txt; \
+      fi; \
     fi
 RUN --mount=type=cache,target=/root/.cache/uv uv pip install --no-deps -e .
 

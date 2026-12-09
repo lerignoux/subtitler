@@ -21,9 +21,26 @@ def test_translate_build_arg_is_still_there():
     assert "ARG WITH_TRANSLATE=1" in DOCKERFILE
 
 
+def test_a_gpu_free_build_does_not_pull_the_cuda_torch():
+    """PyPI's linux torch is the CUDA build: ~6GB unpacked once the nvidia cu13 deps
+    come with it, which filled the disk of a 4GB-free machine mid-build ("Failed to
+    copy ... No space left on device"). WITH_GPU=0 means no GPU, so torch comes from
+    the CPU index (~780MB)."""
+    assert "https://download.pytorch.org/whl/cpu" in DOCKERFILE
+    assert DOCKERFILE.count("requirements-translate.txt") >= 2, \
+        "the CPU build must still install transformers and jinja2"
+
+
+def test_the_served_model_is_a_variable_not_a_hardcoded_file():
+    """Choosing 7b over 30b is a name, and the compose file must let you say it."""
+    mt = (ROOT / "docker-compose.mt.yml").read_text()
+    assert "${HY_MT3_FILE:-Hy-MT3-30B-A3B-Q4_K_M.gguf}" in mt
+    assert "subtitler mt get" in mt, "the download should go through the same names"
+
+
 def test_override_template_leaves_the_runtime_proxy_active():
     """The container downloads whisper + NLLB weights at run time, not build time."""
-    tpl = (ROOT / "docker-compose.override.yml.tpl").read_text()
+    tpl = (ROOT / "docker-compose.override.tpl.yml").read_text()
     env = tpl.split("environment:", 1)[1].split("volumes:", 1)[0]
     active = [line for line in env.splitlines() if not line.strip().startswith("#")]
     assert any("HTTP_PROXY=" in line for line in active), \

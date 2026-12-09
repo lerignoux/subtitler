@@ -76,16 +76,21 @@ podman-compose up --build -d      # or: COMPOSE="podman-compose" ./tests/smoke.s
 
 ## Serving the translator (Hy-MT3)
 
-`docker-compose.mt.yml` runs the translator in its own container, so the app
-container never sees its weights:
+`docker-compose.yml` starts both services: the app, and `hy-mt3` (llama.cpp
+serving the translator), so the app container never sees its weights. `.env` says
+which backend to use:
 
 ```bash
-subtitler mt get 30b                       # hf download, but the name is the model
-docker compose -f docker-compose.yml -f docker-compose.mt.yml up -d
+cp .env.tpl .env            # MT_BACKEND, HY_MT3_FILE and the two model dirs
+subtitler mt get 30b        # hf download, but the name is the model
+docker compose up -d
 docker compose exec subtitler python -m subtitler.cli info   # translator: Hy-MT3-30B-A3B-Q4_K_M.gguf (served and reachable)
 ```
 
-Or, on the host, one command for the server and one flag for the run:
+`MT_BACKEND=qwen` in `.env` translates with the model in the image instead, and the
+`hy-mt3` container does not start at all once `COMPOSE_PROFILES=` is blank.
+
+On the host, one command for the server and one flag for the run:
 
 ```bash
 subtitler mt serve 30b --port 8080
@@ -121,7 +126,7 @@ does read.
 | what | where | get it with |
 |---|---|---|
 | Hy-MT3 GGUFs | `./models/hy-mt3/`, or `SUBTITLER_MT_MODELS_DIR` in `.env` | `subtitler mt get 30b` |
-| the `llama-server` binary | not downloaded: build llama.cpp, set `SUBTITLER_LLAMA_SERVER` to it, or run it in the `llama.cpp` container | see `docker-compose.mt.yml` |
+| the `llama-server` binary | not downloaded: the `hy-mt3` service pulls `ghcr.io/ggml-org/llama.cpp:server-b13016`; to build llama.cpp yourself, set `SUBTITLER_LLAMA_SERVER` to it and run `subtitler mt serve` | see `docker-compose.yml` |
 | whisper weights | `$HF_HOME`, mounted in the container from `SUBTITLER_HF_MODELS_DIR` | `hf download Systran/faster-whisper-large-v3` |
 | Cohere Transcribe 2 | same `$HF_HOME` | downloaded on first `-m cohere-*` run |
 | the in-process Qwen | same `$HF_HOME` | `hf download Qwen/Qwen3-4B-Instruct-2507` |

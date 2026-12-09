@@ -50,9 +50,20 @@ MT_GLOSSARY = os.environ.get("SUBTITLER_MT_GLOSSARY", "")
 
 # A translator served by another process: any OpenAI-compatible endpoint
 # (llama.cpp's llama-server, vLLM, SGLang). Set this and the weights leave this
-# container, which is what makes a model too big for its GPU usable — the
-# Hy-MT3 GGUFs, see docker-compose.mt.yml. Empty = the in-process model above.
+# container, which is what makes a model too big for its GPU usable.
 MT_SERVER = (os.environ.get("SUBTITLER_MT_SERVER") or "").rstrip("/")
+
+# …or name the backend instead of its address, which is what the compose stack
+# does (MT_BACKEND in .env): `hy-mt3` is the llama.cpp service docker-compose.yml
+# starts, `qwen` loads the model installed in this image. An address typed out in
+# SUBTITLER_MT_SERVER wins, for a server on another machine or port. Empty means
+# the same as qwen: nothing is served, so nothing is configured.
+MT_BACKEND = (os.environ.get("SUBTITLER_MT_BACKEND") or "").strip().lower()
+MT_BACKENDS = {"hy-mt3": "http://hy-mt3:8080", "qwen": ""}
+if MT_BACKEND and MT_BACKEND not in MT_BACKENDS:
+    raise ValueError(f"SUBTITLER_MT_BACKEND={MT_BACKEND!r} is not one of "
+                     f"{', '.join(sorted(MT_BACKENDS))}")
+MT_SERVER = MT_SERVER or MT_BACKENDS.get(MT_BACKEND, "")
 
 # Subtitles want one stable reading of a cue, not a fresh one every run, so the
 # served translator runs greedy. Hy-MT3's own card suggests temperature 0.7,
@@ -60,9 +71,9 @@ MT_SERVER = (os.environ.get("SUBTITLER_MT_SERVER") or "").rstrip("/")
 MT_TEMPERATURE = float(os.environ.get("SUBTITLER_MT_TEMPERATURE", 0))
 
 MT_SERVER_HINT = (
-    "the translator is served outside this container: start it "
-    "(docker compose -f docker-compose.yml -f docker-compose.mt.yml up -d), or unset "
-    "SUBTITLER_MT_SERVER to translate with the model installed in the image"
+    "the translator is served outside this container: start it (docker compose up -d "
+    "hy-mt3, or MT_BACKEND in .env), or set MT_BACKEND=qwen to translate with the "
+    "model installed in the image"
 )
 
 # Prompt language names: the subtitle targets above, plus the audio languages

@@ -1,3 +1,15 @@
+# Two services: the app, and llama.cpp serving the translator. `docker compose up`
+# starts both; .env says which translator backend the app talks to (MT_BACKEND) and
+# where the weights live. The translator runs in its own process because a
+# 19.5 GB GGUF is not going onto the GPU whisper is using, and its own container
+# does not care which machine it is on.
+#
+#   docker compose up -d
+#   docker compose logs -f hy-mt3      # wait for "listening on" (first start loads 19.5 GB)
+#   docker compose exec subtitler python -m subtitler.cli info
+#
+# `info` must say "… (served and reachable)". If it still says Qwen, MT_BACKEND in
+# .env is not what you think it is.
 services:
   subtitler:
     container_name: subtitler
@@ -6,9 +18,58 @@ services:
     image: lerignoux/subtitler
     ports:
       - "8765:80"
+    environment:
+      # Which Translator the pipeline uses: hy-mt3 (the service below, over the
+      # compose network) or qwen (in-process, weights in $HF_HOME). Set it to qwen
+      # and the hy-mt3 container below stops starting (COMPOSE_PROFILES in .env).
+      - SUBTITLER_MT_BACKEND=${MT_BACKEND:-hy-mt3}
+      # An endpoint of your own wins over the backend name: another machine, a
+      # different port, or vLLM. Empty = use SUBTITLER_MT_BACKEND.
+      - SUBTITLER_MT_SERVER=${SUBTITLER_MT_SERVER:-}
+      # where this container finds the GGUFs the service below loads (the mount
+      # below); without it `subtitler mt list` would look in /app/models/hy-mt3
+      - SUBTITLER_MT_MODELS_DIR=/models
     volumes:
       # The weights dir on the host, from .env (cp .env.tpl .env). It stays ./models
       # when .env says nothing, so the image works out of the box.
       - ${SUBTITLER_HF_MODELS_DIR:-./models}:/app/models
+      # the GGUFs the service below serves: `subtitler mt list` inside the app
+      # container then reports the files that actually exist, not an empty ./models
+      - ${SUBTITLER_MT_MODELS_DIR:-./models/hy-mt3}:/models:ro
       - ./jobs:/app/jobs
     restart: unless-stopped
+
+  hy-mt3:
+    # The profile is what makes `docker compose up` start this: COMPOSE_PROFILES in
+    # .env says hy-mt3. Comment that line out with MT_BACKEND=qwen and no translator
+    # container starts at all.
+    profiles: ["hy-mt3"]
+    # llama.cpp needs a build that knows the hy_v3 architecture (any release from
+    # 2025-11 on). Pin the tag you tested; `llama-server --version` in the logs of
+    # this service prints it.
+    image: ghcr.io/ggml-org/llama.cpp:server-b13016
+    command:
+      - llama-server
+      - -m
+      - /models/${HY_MT3_FILE:-Hy-MT3-30B-A3B-Q4_K_M.gguf}
+      - --jinja        # the chat template comes from the model, do not replace it
+      - -c
+      - "8192"         # one cue plus the cues around it
+      - -np
+      - "2"
+      - -t
+      - "8"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+    volumes:
+      - ${SUBTITLER_MT_MODELS_DIR:-./models/hy-mt3}:/models:ro
+    shm_size: 8gb
+    mem_reservation: 24g
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30

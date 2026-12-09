@@ -42,24 +42,29 @@ def test_torch_and_torchaudio_are_pinned_to_the_same_version():
     assert pins["torch"] == pins["torchaudio"], "a mismatched pair fails to load the ops"
 
 
-def test_the_served_model_is_a_variable_not_a_hardcoded_file():
-    """Choosing 7b over 30b is a name, and the compose file must let you say it."""
-    mt = (ROOT / "docker-compose.mt.yml").read_text()
-    assert "${HY_MT3_FILE:-Hy-MT3-30B-A3B-Q4_K_M.gguf}" in mt
-    assert "subtitler mt get" in mt, "the download should go through the same names"
+def test_the_served_model_and_backend_are_variables():
+    """Choosing 7b over 30b, and served over in-process, is a word in .env — not an
+    edit to the compose file."""
+    compose = (ROOT / "docker-compose.yml").read_text()
+    assert "${HY_MT3_FILE:-Hy-MT3-30B-A3B-Q4_K_M.gguf}" in compose
+    assert "subtitler mt list" in compose, "the download names and the file names are the same list"
+    assert "SUBTITLER_MT_BACKEND=${MT_BACKEND:-" in compose
+    assert 'profiles: ["hy-mt3"]' in compose, "so `docker compose up` starts it by default"
 
 
 def test_the_weights_dir_is_a_variable_in_every_chain():
-    """docker compose -f base -f mt does not read docker-compose.override.yml, so the
-    host path has to come from .env in the files that are always loaded."""
+    """The models dir is a host path in .env, never one baked into a compose file."""
     base = (ROOT / "docker-compose.yml").read_text()
-    mt = (ROOT / "docker-compose.mt.yml").read_text()
     assert "${SUBTITLER_HF_MODELS_DIR:-./models}:/app/models" in base
-    assert "${SUBTITLER_MT_MODELS_DIR:-./models/hy-mt3}:/models:ro" in mt
+    assert "${SUBTITLER_MT_MODELS_DIR:-./models/hy-mt3}:/models:ro" in base
     tpl = (ROOT / ".env.tpl").read_text()
-    for var in ("SUBTITLER_HF_MODELS_DIR", "SUBTITLER_MT_MODELS_DIR", "HY_MT3_FILE"):
+    for var in ("SUBTITLER_HF_MODELS_DIR", "SUBTITLER_MT_MODELS_DIR", "HY_MT3_FILE",
+                "MT_BACKEND", "COMPOSE_PROFILES"):
         assert var in tpl, f"{var} must be spelled out somewhere to copy from"
-    assert not any(p in base + mt for p in ("/home/laurent", "/home/paseo")), \
+    assert tpl.split("MT_BACKEND=")[1].splitlines()[0].strip() == \
+        tpl.split("COMPOSE_PROFILES=")[1].splitlines()[0].strip(), \
+        "the profile that starts the translator service must match the backend name"
+    assert not any(p in base for p in ("/home/laurent", "/home/paseo")), \
         "a host path in a committed compose file is how the next machine stops working"
 
 

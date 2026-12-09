@@ -76,6 +76,16 @@ def test_the_weights_dir_is_a_variable_in_every_chain():
     assert not uncommented, f"{uncommented} hardcodes one machine's home"
 
 
+def test_the_llama_service_command_starts_at_the_flags():
+    """ghcr.io/ggml-org/llama.cpp:server has llama-server as its entrypoint, so
+    repeating it is `error: invalid argument: llama-server` and an exited container."""
+    base = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    cmd = base["services"]["hy-mt3"]["command"]
+    assert cmd[0].startswith("-"), f"{cmd[0]!r} would be passed as an argument"
+    assert not any(k in base["services"]["hy-mt3"] for k in ("healthcheck",)), \
+        "the image has no curl: that healthcheck only reports false trouble"
+
+
 def test_no_volume_is_interpolated_from_the_service_environment():
     """Compose substitutes a service's own `environment:` keys into its volumes, so
     naming a volume var like an env var mounts the container path instead: that is

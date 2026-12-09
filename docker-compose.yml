@@ -8,6 +8,8 @@
 #   docker compose logs -f hy-mt3      # wait for "listening on" (first start loads 19.5 GB)
 #   docker compose exec subtitler python -m subtitler.cli info
 #
+# If a failed attempt left containers behind: docker compose down --remove-orphans
+#
 # `info` must say "… (served and reachable)". If it still says Qwen, MT_BACKEND in
 # .env is not what you think it is.
 services:
@@ -41,15 +43,14 @@ services:
 
   hy-mt3:
     # The profile is what makes `docker compose up` start this: COMPOSE_PROFILES in
-    # .env says hy-mt3. Comment that line out with MT_BACKEND=qwen and no translator
-    # container starts at all.
+    # .env says hy-mt3. Set MT_BACKEND=qwen and no translator container starts.
     profiles: ["hy-mt3"]
-    # llama.cpp needs a build that knows the hy_v3 architecture (any release from
-    # 2025-11 on). Pin the tag you tested; `llama-server --version` in the logs of
-    # this service prints it.
+    # `:server` is llama.cpp's own image and contains only llama-server, with that
+    # binary as its entrypoint — so the command starts at the flags, not the name
+    # (passing `llama-server` here is how the container exits on `invalid argument:
+    # llama-server`). It needs a build that knows hy_v3 (release 2025-11 or later).
     image: ghcr.io/ggml-org/llama.cpp:server
     command:
-      - llama-server
       - -m
       # HY_MT3_FILE in .env picks which GGUF: `subtitler mt list` prints the names
       # and the files they are, and the same names work in `subtitler mt get 30b`
@@ -70,8 +71,6 @@ services:
     shm_size: 8gb
     mem_reservation: 24g
     restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 30
+    # No healthcheck: the image has no curl to answer with, and `subtitler info` or
+    # GET /api/health already reports whether the translator answers. Wait for
+    # "listening on" in `docker compose logs hy-mt3` — a 19.5 GB model takes a while.

@@ -293,9 +293,22 @@ def served_default(tgt: str, cue: str = "") -> str:
     return MT_TERMS.format(terms="\n".join(terms), lang=LANG_NAMES[tgt])
 
 
+# The Served Translator is a peer service, usually on a compose hostname
+# (http://hy-mt3:8080), and a proxy has never resolved one. urllib honours the
+# proxy environment the container sets for pypi and huggingface, and a proxy that
+# cannot reach hy-mt3 answers 503 with an empty body — so every request here goes
+# past the proxy. A SUBTITLER_MT_SERVER on another LAN machine is still a local
+# route, not something a filtering proxy is asked to reach.
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _urlopen(req, timeout):
+    return _OPENER.open(req, timeout=timeout)
+
+
 def _get(url: str, timeout: float = 300) -> dict:
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
+        with _urlopen(url, timeout=timeout) as resp:
             return json.loads(resp.read())
     except (urllib.error.URLError, ValueError) as e:
         raise RuntimeError(f"{url} -> {e} — {MT_SERVER_HINT}") from e
@@ -306,7 +319,7 @@ def _post(url: str, payload: dict, timeout: float = 300) -> dict:
         url, data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read())
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:200]

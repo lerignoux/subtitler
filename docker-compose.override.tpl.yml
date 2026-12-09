@@ -20,7 +20,8 @@ services:
       # without these, a fr/zh job dies when it fetches Qwen/Qwen3-4B-Instruct-2507
       - HTTP_PROXY=http://192.168.2.3:6665
       - HTTPS_PROXY=http://192.168.2.3:6665
-      - NO_PROXY=localhost,127.0.0.1
+      # hy-mt3 must be in here or the proxy eats the translator call
+      - NO_PROXY=localhost,127.0.0.1,hy-mt3
       # another translator, or a wider context window, without rebuilding:
       # - SUBTITLER_MT_MODEL=Qwen/Qwen3-1.7B
       # - SUBTITLER_MT_CONTEXT=4

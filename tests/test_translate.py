@@ -312,7 +312,7 @@ def _json(payload):
 
 def _serve(monkeypatch, url="http://hy-mt3:8080", reply="Bonjour tout le monde"):
     http = ServedHttp(reply)
-    monkeypatch.setattr(translate.urllib.request, "urlopen", http.urlopen)
+    monkeypatch.setattr(translate, "_urlopen", http.urlopen)
     translate.configure(server=url)
     return http
 
@@ -476,7 +476,7 @@ def test_served_down_says_how_to_turn_it_off(monkeypatch):
     def refuse(req, timeout=None):
         raise urllib.error.URLError("connection refused")
 
-    monkeypatch.setattr(translate.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(translate, "_urlopen", refuse)
     translate.configure(server="http://hy-mt3:8080")
     with pytest.raises(RuntimeError) as exc:
         translate.translate([Segment(0, 1, "hello")], "en", "fr")
@@ -495,7 +495,7 @@ def test_served_health_says_whether_the_translator_is_up(monkeypatch):
     def refuse(req, timeout=None):
         raise urllib.error.URLError("connection refused")
 
-    monkeypatch.setattr(translate.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(translate, "_urlopen", refuse)
     assert translate.ready() is False
 
 
@@ -588,3 +588,44 @@ def test_no_glossary_means_no_reference_block(tmp_path, monkeypatch):
     assert translate._terms("英伟达的股票") == []
     prompt = translate.served_prompt([Segment(0, 1, "英伟达")], 0, "zh", "fr")
     assert "Reference the following translations" not in prompt
+
+
+def test_the_proxy_env_never_reaches_the_translator_call(tmp_path):
+    """The container sets HTTP_PROXY for pypi and huggingface, and urllib honours it
+    at import — so a call to http://hy-mt3:8080 would ask the proxy, which has never
+    resolved that name, and come back 503 with an empty body. The translator is a
+    peer service: the request goes out directly, proxy env or not."""
+    import json
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Translator(BaseHTTPRequestHandler):
+        def do_POST(self, *a):
+            body = json.dumps({"choices": [{"message": {"content": "salut"}}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), Translator)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}/v1/chat/completions"
+    code = (f"import subtitler.translate as t; print(t._post({url!r}, {{'messages': []}})"
+            "['choices'][0]['message']['content'])")
+    root = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "PYTHONPATH": str(root),
+           "http_proxy": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
+           "no_proxy": "", "NO_PROXY": ""}
+    try:
+        out = subprocess.run([sys.executable, "-c", code], cwd=root, env=env,
+                             capture_output=True, text=True, timeout=30)
+    finally:
+        srv.shutdown()
+    assert out.stdout.strip() == "salut", out.stderr[-400:]

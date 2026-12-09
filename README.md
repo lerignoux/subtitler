@@ -195,7 +195,7 @@ build proxy does not help there — the running container needs it too:
 environment:
   - HTTP_PROXY=http://192.168.2.3:6665
   - HTTPS_PROXY=http://192.168.2.3:6665
-  - NO_PROXY=localhost,127.0.0.1
+  - NO_PROXY=localhost,127.0.0.1,hy-mt3
 ```
 
 `docker-compose.override.tpl.yml` ships with this enabled. socks5 is fine for
@@ -287,6 +287,7 @@ re-encodes the video with no text at all.
 | `Failed to copy ... No space left on device` in `uv pip install -r requirements-translate.txt` | torch from PyPI is the CUDA build (~6GB unpacked with the nvidia cu13 deps). Build with `--build-arg WITH_GPU=0` for the CPU wheel (~780MB), and prune the build cache/store: the `--mount=type=cache,target=/root/.cache/uv` layer cache lives on the same disk |
 | `WARNING: Invalid HTTP request received` | something is speaking TLS to the plain HTTP port; open `http://127.0.0.1:8765` explicitly, or point your proxy at `proxy_pass http://127.0.0.1:8765;` |
 | `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but the image has no cuBLAS 12. Rebuild with `--build-arg WITH_GPU=1` (default) or mount the host libs; `subtitler info` prints why cuda is off |
+| a job dies at the translation step with `-> 503:` and no body | the container's HTTP_PROXY was aimed at the translator: `NO_PROXY` must list `localhost,127.0.0.1,hy-mt3`. The code ignores the proxy for that call anyway, so this is an image from before the fix — rebuild it |
 | `could not load Qwen/Qwen3-4B-Instruct-2507` or a job stuck at 0% "downloading … weights" | the container has no direct internet: runtime proxy in `docker-compose.override.yml` (see Network and model weights) or pre-download into `~/models/subtitler/hf` |
 | `The task translation has been removed from transformers` | an old image built against `transformers>=4.44`. Rebuild (`docker compose build --no-cache`): the translator is a chat model driven by `subtitler/translate.py`, no `translation` pipeline involved |
 | a fr/zh job dies on `http://hy-mt3:8080 -> ...` | the llama.cpp container is not up, or still loading its 19.5 GB (`docker compose logs hy-mt3` waits for "listening on"); `subtitler info` shows which endpoint the app container is actually asking |

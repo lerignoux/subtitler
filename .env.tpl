@@ -15,13 +15,15 @@ COMPOSE_PROFILES=hy-mt3
 #   Hy-MT3-7B-Q4_K_M.gguf (5.1 GB) | Hy-MT3-30B-A3B-Q4_K_M.gguf (19.5 GB)
 HY_MT3_FILE=Hy-MT3-30B-A3B-Q4_K_M.gguf
 
-# The Hy-MT3 GGUFs the llama.cpp container serves (subtitler mt get 7b|30b),
-# mounted read-only into both containers as /models.
-SUBTITLER_MT_MODELS_DIR=/home/paseo/models/subtitler/hy-mt3
-
-# HF_HOME inside the app container: whisper and Cohere Transcribe weights, and
-# the in-process Qwen translator. Writable, so a first run can download.
-SUBTITLER_HF_MODELS_DIR=/home/paseo/models/subtitler/hf
+# Where the weights live on THIS machine, mounted into the containers:
+#   ~/models/subtitler/hf       whisper + Cohere Transcribe weights, and the in-process Qwen (HF_HOME)
+#   ~/models/subtitler/hy-mt3   the Hy-MT3 GGUFs (subtitler mt get 7b|30b)
+# Both lines are commented out to use those defaults, which use ~ — the home of
+# whoever runs compose. Uncomment only to put them somewhere else, and then use an
+# absolute path or a ~-prefixed one: a path copied from another machine
+# (/home/someone/…) makes every container fail with `statfs … no such file`.
+# SUBTITLER_HF_MODELS_DIR=~/models/subtitler/hf
+# SUBTITLER_MT_MODELS_DIR=~/models/subtitler/hy-mt3
 
 # An endpoint of your own wins over MT_BACKEND: another machine, another port, or
 # vLLM. Leave empty to use the backend name.

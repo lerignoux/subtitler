@@ -50,10 +50,10 @@ MODELS: dict[str, Gguf] = {
 }
 
 # Where the GGUFs live. Default is the repo's own models dir (gitignored, and the
-# path docker-compose.yml mounts into the llama.cpp container as /models), so one
+# path docker-compose.yml mounts into both containers, at the same place, so one
 # `subtitler mt get` on the host is also what the container sees. In the image the
-# package sits at /app/subtitler, which resolves to /app/models/hy-mt3 — the same
-# host directory through the bind mount.
+# package sits at /app/subtitler, which resolves to /app/models/hy-mt3 — where the
+# compose file bind-mounts ~/models/subtitler/hy-mt3 read-only.
 MODELS_DIR = str(Path(__file__).resolve().parent.parent / "models" / "hy-mt3")
 DEFAULT_MODELS_DIR = Path(MODELS_DIR)
 

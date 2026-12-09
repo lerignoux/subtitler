@@ -3,6 +3,8 @@
 import re
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = (ROOT / "Dockerfile").read_text()
 
@@ -53,10 +55,11 @@ def test_the_served_model_and_backend_are_variables():
 
 
 def test_the_weights_dir_is_a_variable_in_every_chain():
-    """The models dir is a host path in .env, never one baked into a compose file."""
+    """The models dir is a host path in .env, never one baked into a compose file —
+    and never another machine's home either."""
     base = (ROOT / "docker-compose.yml").read_text()
-    assert "${SUBTITLER_HF_MODELS_DIR:-./models}:/app/models" in base
-    assert "${SUBTITLER_MT_MODELS_DIR:-./models/hy-mt3}:/models:ro" in base
+    assert "${SUBTITLER_HF_MODELS_DIR:-~/models/subtitler}/hf:/app/models" in base
+    assert "${SUBTITLER_MT_MODELS_DIR:-~/models/subtitler/hy-mt3}:/app/models/hy-mt3:ro" in base
     tpl = (ROOT / ".env.tpl").read_text()
     for var in ("SUBTITLER_HF_MODELS_DIR", "SUBTITLER_MT_MODELS_DIR", "HY_MT3_FILE",
                 "MT_BACKEND", "COMPOSE_PROFILES"):
@@ -66,6 +69,24 @@ def test_the_weights_dir_is_a_variable_in_every_chain():
         "the profile that starts the translator service must match the backend name"
     assert not any(p in base for p in ("/home/laurent", "/home/paseo")), \
         "a host path in a committed compose file is how the next machine stops working"
+    # `~` is what compose leaves alone and podman expands: an uncommented absolute
+    # path in .env.tpl would be some other machine's home (statfs: no such file)
+    uncommented = [ln for ln in tpl.splitlines()
+                   if re.match(r"\s*SUBTITLER_(HF|MT)_MODELS_DIR=", ln)]
+    assert not uncommented, f"{uncommented} hardcodes one machine's home"
+
+
+def test_no_volume_is_interpolated_from_the_service_environment():
+    """Compose substitutes a service's own `environment:` keys into its volumes, so
+    naming a volume var like an env var mounts the container path instead: that is
+    `/models:/models:ro`, an empty dir, and a translator that reports no files."""
+    base = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    app = base["services"]["subtitler"]
+    env_keys = {e.split("=")[0] for e in app["environment"]}
+    volumes = "\n".join(app["volumes"])
+    overlap = {v for v in re.findall(r"\$\{?(\w+)", volumes) if v in env_keys}
+    assert not overlap, f"{overlap} would be replaced by the container path"
+    assert "/app/models/hy-mt3:ro" in volumes, "the GGUFs mount where mt.py looks by default"
 
 
 def test_override_template_leaves_the_runtime_proxy_active():

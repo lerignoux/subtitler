@@ -116,16 +116,17 @@ usable: ~10 tokens/s, ~3 s per cue):
 | `7b` (Hy-MT3-7B-Q4_K_M) | 5.1 GB | the one to run on a small machine, still a real translator |
 | (Hy-MT3-1.8B-Q4_K_M) | 1.4 GB | fast, and needs the leak guard below to behave |
 
-**Where the weights live.** Nothing is downloaded into the image, and `./models`
-is gitignored: it is the bind mount every compose file uses, so one download serves
-the host CLI and the container alike. That host path is `.env` away from the repo
-directory (`cp .env.tpl .env`, then edit the two paths) — `docker compose -f base
--f mt` never reads `docker-compose.override.yml`, so the path lives in the files it
-does read.
+**Where the weights live.** Nothing is downloaded into the image: the weights
+mount in from the host, so one download serves the host CLI and the container
+alike. By default that is `~/models/subtitler/{hf,hy-mt3}` under whoever runs
+compose (`~`, expanded by compose itself, never a hardcoded `/home/<name>` — a path
+copied from another machine is why every container dies with
+`statfs … no such file or directory`). `.env` overrides both dirs; the CLI on the
+host needs the same paths exported, since it does not read `.env`.
 
 | what | where | get it with |
 |---|---|---|
-| Hy-MT3 GGUFs | `./models/hy-mt3/`, or `SUBTITLER_MT_MODELS_DIR` in `.env` | `subtitler mt get 30b` |
+| Hy-MT3 GGUFs | `~/models/subtitler/hy-mt3/`, or `SUBTITLER_MT_MODELS_DIR` in `.env` | `subtitler mt get 30b` |
 | the `llama-server` binary | not downloaded: the `hy-mt3` service pulls `ghcr.io/ggml-org/llama.cpp:server-b13016`; to build llama.cpp yourself, set `SUBTITLER_LLAMA_SERVER` to it and run `subtitler mt serve` | see `docker-compose.yml` |
 | whisper weights | `$HF_HOME`, mounted in the container from `SUBTITLER_HF_MODELS_DIR` | `hf download Systran/faster-whisper-large-v3` |
 | Cohere Transcribe 2 | same `$HF_HOME` | downloaded on first `-m cohere-*` run |
@@ -161,7 +162,7 @@ Background information when it does. Wrapping the cue in quotes is worse than no
 doing it: the model card's "retain the delimiters" is literal, and the quotes end up
 in the subtitle.
 
-- `./models` holds the Whisper weights so they survive rebuilds.
+- `~/models/subtitler/hf` (mounted at `/app/models`) holds the Whisper weights so they survive rebuilds.
 - The image vendors `@ffmpeg/core` (~31MB) at build time; `tools/fetch_wasm.sh`
   does the download when it is not already on disk.
 
@@ -187,7 +188,7 @@ its result instead of dying.
 ### Network and model weights
 
 Whisper and translation weights are downloaded **inside the container** on first use,
-into `HF_HOME=/app/models` (mounted from the host by the override file). The
+into `HF_HOME=/app/models` (mounted from `~/models/subtitler/hf` by default). The
 build proxy does not help there — the running container needs it too:
 
 ```yaml
@@ -223,8 +224,8 @@ The two `.env` paths are what the containers mount, so point the host at the sam
 the CLI):
 
 ```bash
-export SUBTITLER_MT_MODELS_DIR=/home/paseo/models/subtitler/hy-mt3
-export HF_HOME=/home/paseo/models/subtitler/hf
+export SUBTITLER_MT_MODELS_DIR=$HOME/models/subtitler/hy-mt3
+export HF_HOME=$HOME/models/subtitler/hf
 subtitler info            # prints both, and which GGUFs are on disk
 ```
 
@@ -286,7 +287,7 @@ re-encodes the video with no text at all.
 | `Failed to copy ... No space left on device` in `uv pip install -r requirements-translate.txt` | torch from PyPI is the CUDA build (~6GB unpacked with the nvidia cu13 deps). Build with `--build-arg WITH_GPU=0` for the CPU wheel (~780MB), and prune the build cache/store: the `--mount=type=cache,target=/root/.cache/uv` layer cache lives on the same disk |
 | `WARNING: Invalid HTTP request received` | something is speaking TLS to the plain HTTP port; open `http://127.0.0.1:8765` explicitly, or point your proxy at `proxy_pass http://127.0.0.1:8765;` |
 | `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but the image has no cuBLAS 12. Rebuild with `--build-arg WITH_GPU=1` (default) or mount the host libs; `subtitler info` prints why cuda is off |
-| `could not load Qwen/Qwen3-4B-Instruct-2507` or a job stuck at 0% "downloading … weights" | the container has no direct internet: runtime proxy in `docker-compose.override.yml` (see Network and model weights) or pre-download into `./models` |
+| `could not load Qwen/Qwen3-4B-Instruct-2507` or a job stuck at 0% "downloading … weights" | the container has no direct internet: runtime proxy in `docker-compose.override.yml` (see Network and model weights) or pre-download into `~/models/subtitler/hf` |
 | `The task translation has been removed from transformers` | an old image built against `transformers>=4.44`. Rebuild (`docker compose build --no-cache`): the translator is a chat model driven by `subtitler/translate.py`, no `translation` pipeline involved |
 | a fr/zh job dies on `http://hy-mt3:8080 -> ...` | the llama.cpp container is not up, or still loading its 19.5 GB (`docker compose logs hy-mt3` waits for "listening on"); `subtitler info` shows which endpoint the app container is actually asking |
 | the translated text contains `Traduction en français :` or `**` | an old image without the leak guard, or a translator too small for the prompt shape. The cue is retried with no background information since this branch; check `translator=` in `/api/health` |

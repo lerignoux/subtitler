@@ -16,6 +16,12 @@ services:
         # GPU STT: pulls cuBLAS 12 into the image (~600MB wheel). Set to 0 for a
         # slim CPU-only image.
         - WITH_GPU=1
+        # The Cohere Transcribe 2 Engines: cohere_asr_v2 is on transformers main
+        # only, so the image builds it from git (--no-deps, or main drags in its own
+        # torch over the pinned pair). With this, the picker defaults to
+        # cohere-transcribe-2.0-nano; without it, the models are listed but asking
+        # for one says what to install, and the default stays large-v3.
+        - WITH_COHERE_MAIN=1
     environment:
       # without these, a fr/zh job dies when it fetches Qwen/Qwen3-4B-Instruct-2507
       - HTTP_PROXY=http://192.168.2.3:6665

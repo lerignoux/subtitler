@@ -53,6 +53,13 @@ def test_cohere_needs_a_transformers_build_and_says_so():
     assert "--no-deps" in line[0], "transformers from main must not replace torch"
 
 
+def test_the_override_template_offers_the_cohere_build():
+    """A template nobody copies is how the Cohere Engines stay unreachable: the build
+    arg has to be in the file people start from, spelled as the Dockerfile reads it."""
+    tpl = (ROOT / "docker-compose.override.tpl.yml").read_text()
+    assert "- WITH_COHERE_MAIN=1" in tpl
+
+
 def test_the_served_model_and_backend_are_variables():
     """Choosing 7b over 30b, and served over in-process, is a word in .env — not an
     edit to the compose file."""

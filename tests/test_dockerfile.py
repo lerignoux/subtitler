@@ -49,6 +49,20 @@ def test_the_served_model_is_a_variable_not_a_hardcoded_file():
     assert "subtitler mt get" in mt, "the download should go through the same names"
 
 
+def test_the_weights_dir_is_a_variable_in_every_chain():
+    """docker compose -f base -f mt does not read docker-compose.override.yml, so the
+    host path has to come from .env in the files that are always loaded."""
+    base = (ROOT / "docker-compose.yml").read_text()
+    mt = (ROOT / "docker-compose.mt.yml").read_text()
+    assert "${SUBTITLER_HF_MODELS_DIR:-./models}:/app/models" in base
+    assert "${SUBTITLER_MT_MODELS_DIR:-./models/hy-mt3}:/models:ro" in mt
+    tpl = (ROOT / ".env.tpl").read_text()
+    for var in ("SUBTITLER_HF_MODELS_DIR", "SUBTITLER_MT_MODELS_DIR", "HY_MT3_FILE"):
+        assert var in tpl, f"{var} must be spelled out somewhere to copy from"
+    assert not any(p in base + mt for p in ("/home/laurent", "/home/paseo")), \
+        "a host path in a committed compose file is how the next machine stops working"
+
+
 def test_override_template_leaves_the_runtime_proxy_active():
     """The container downloads whisper + NLLB weights at run time, not build time."""
     tpl = (ROOT / "docker-compose.override.tpl.yml").read_text()

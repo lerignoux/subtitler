@@ -11,6 +11,9 @@
 #
 # One download, on the host (the name is the model: 7b, 30b, 30b-iq2):
 #   subtitler mt get 30b
+# Where those GGUFs live is the host path in .env (cp .env.tpl .env), which the
+# llama.cpp container mounts as /models, and the app container mounts read-only
+# too so `subtitler mt list` sees the same files.
 # RAM: 19.5 GB for Q4_K_M. Not enough? tencent/Hy-MT3-7B-GGUF Q4_K_M wants 5.1 GB
 # and still beats an in-process Qwen at translation; the 30B IQ2 build wants 13 GB
 # but loses words, so prefer the 7B to a 30B built to fit.
@@ -19,8 +22,13 @@
 #   HY_MT3_FILE=Hy-MT3-7B-Q4_K_M.gguf docker compose -f docker-compose.yml -f docker-compose.mt.yml up -d
 services:
   subtitler:
+    volumes:
+      # the same GGUFs the service below serves, so `subtitler mt list` and
+      # `subtitler mt get` inside the app container talk about the real files
+      - ${SUBTITLER_MT_MODELS_DIR:-./models/hy-mt3}:/models:ro
     environment:
       - SUBTITLER_MT_SERVER=http://hy-mt3:8080
+      - SUBTITLER_MT_MODELS_DIR=/models
       # SUBTITLER_MT_MODEL needs no mention: with a server configured, the
       # in-process translator is never loaded and its weights never downloaded
 
@@ -45,7 +53,7 @@ services:
       - --port
       - "8080"
     volumes:
-      - ./models/hy-mt3:/models:ro
+      - ${SUBTITLER_MT_MODELS_DIR:-./models/hy-mt3}:/models:ro
     shm_size: 8gb
     mem_reservation: 24g
     restart: unless-stopped

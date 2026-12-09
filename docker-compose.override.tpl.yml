@@ -1,5 +1,6 @@
 # Local machine overrides (not committed): copy to docker-compose.override.yml
 #   cp docker-compose.override.tpl.yml docker-compose.override.yml
+# Host paths (the models dir) live in .env, next to this file: cp .env.tpl .env
 #
 # Two proxies, and they are not the same thing:
 #   build args   -> used while the image is built (apt, pip, tools/fetch_wasm.sh)
@@ -29,8 +30,8 @@ services:
       # - ALL_PROXY=socks5://192.168.2.3:6666
       - NVIDIA_VISIBLE_DEVICES=all
     volumes:
-      # append :z on Fedora/RHEL so SELinux lets the container write here
-      - /home/laurent/app/models/huggingface:/app/models
+      # the weights dir comes from .env (SUBTITLER_HF_MODELS_DIR, see the base file);
+      # append :z on Fedora/RHEL to ./jobs if SELinux blocks the container writing there
       - ./jobs:/app/jobs
       # python-only edits on a branch: skip the rebuild (~5 min), restart the
       # container instead. Uncomment during development, leave it off for releases.

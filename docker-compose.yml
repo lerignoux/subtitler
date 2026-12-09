@@ -7,6 +7,8 @@ services:
     ports:
       - "8765:80"
     volumes:
-      - ./models:/app/models
+      # The weights dir on the host, from .env (cp .env.tpl .env). It stays ./models
+      # when .env says nothing, so the image works out of the box.
+      - ${SUBTITLER_HF_MODELS_DIR:-./models}:/app/models
       - ./jobs:/app/jobs
     restart: unless-stopped

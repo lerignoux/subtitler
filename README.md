@@ -113,13 +113,16 @@ usable: ~10 tokens/s, ~3 s per cue):
 
 **Where the weights live.** Nothing is downloaded into the image, and `./models`
 is gitignored: it is the bind mount every compose file uses, so one download serves
-the host CLI and the container alike.
+the host CLI and the container alike. That host path is `.env` away from the repo
+directory (`cp .env.tpl .env`, then edit the two paths) — `docker compose -f base
+-f mt` never reads `docker-compose.override.yml`, so the path lives in the files it
+does read.
 
 | what | where | get it with |
 |---|---|---|
-| Hy-MT3 GGUFs | `./models/hy-mt3/` (`SUBTITLER_MT_MODELS_DIR` to move it) | `subtitler mt get 30b` |
+| Hy-MT3 GGUFs | `./models/hy-mt3/`, or `SUBTITLER_MT_MODELS_DIR` in `.env` | `subtitler mt get 30b` |
 | the `llama-server` binary | not downloaded: build llama.cpp, set `SUBTITLER_LLAMA_SERVER` to it, or run it in the `llama.cpp` container | see `docker-compose.mt.yml` |
-| whisper weights | `$HF_HOME` (`/app/models` in the container, `~/.cache/huggingface` on the host) | `hf download Systran/faster-whisper-large-v3` |
+| whisper weights | `$HF_HOME`, mounted in the container from `SUBTITLER_HF_MODELS_DIR` | `hf download Systran/faster-whisper-large-v3` |
 | Cohere Transcribe 2 | same `$HF_HOME` | downloaded on first `-m cohere-*` run |
 | the in-process Qwen | same `$HF_HOME` | `hf download Qwen/Qwen3-4B-Instruct-2507` |
 
@@ -208,6 +211,16 @@ the model and points at both fixes.
 ./install.sh                # ffmpeg + fonts + venv + deps + ffmpeg.wasm
 source .venv/bin/activate
 subtitler serve --port 8765
+```
+
+The two `.env` paths are what the containers mount, so point the host at the same
+ directories to share one set of weights (`.env` is read by docker compose, not by
+the CLI):
+
+```bash
+export SUBTITLER_MT_MODELS_DIR=/home/paseo/models/subtitler/hy-mt3
+export HF_HOME=/home/paseo/models/subtitler/hf
+subtitler info            # prints both, and which GGUFs are on disk
 ```
 
 ## CLI

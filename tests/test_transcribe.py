@@ -406,7 +406,10 @@ def test_an_image_that_cannot_move_its_weights_says_so_instead_of_blaming_torch(
         _load_cohere_with_fakes(monkeypatch, moves=False)
     msg = str(exc.value)
     assert "cpu" in msg and "cuda" in msg, "names both devices"
-    assert "rebuild" in msg, "and what to do about it"
+    assert "--force-recreate" in msg and "grep -c same_device" in msg, (
+        "the message has to say how to tell a stale image from a stale container: "
+        "this error is what a correctly built image never shows, so the reader needs "
+        "the command that proves which one they are running")
 
 
 

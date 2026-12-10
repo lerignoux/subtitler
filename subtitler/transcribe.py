@@ -307,9 +307,16 @@ def load_cohere(model_size: str, device: str | None = None, compute_type: str | 
     placed = str(next(model.parameters()).device)
     if not same_device(placed, device):
         raise RuntimeError(
-            f"{repo} put its weights on {placed} while the inputs go to {device} "
-            f"(device note: {note or 'none'}) — this image loads the Cohere model "
-            "without moving it to the device: rebuild it"
+            f"{repo} left its weights on {placed} while the inputs go to {device} "
+            f"(device note: {note or 'none'}). "
+            "If those are the same GPU said twice, the running image predates the "
+            "device check: prove it with "
+            "`docker compose exec subtitler grep -c same_device "
+            "/app/subtitler/transcribe.py` (no match means an old image), then "
+            "`docker compose up -d --force-recreate` — compose leaves a running "
+            "container alone even after the image behind it is rebuilt. If the "
+            "weights really are on the host's memory rather than the GPU, this "
+            "image loads the model without moving it."
         )
     device = placed          # the inputs follow the weights, not the other way round
 

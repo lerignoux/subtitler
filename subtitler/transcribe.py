@@ -200,6 +200,22 @@ def stt_backend_status() -> tuple[bool, str]:
     return True, ", ".join(versions)
 
 
+def same_device(a: str, b: str) -> bool:
+    """Do these two torch device names mean the same place to run? `cuda` and `cuda:0`
+    do — that is the same GPU, and `.to("cuda")` reports the second. An index on one
+    side is a question about that one GPU (cpu has none), so `cuda` matches `cuda:1`
+    unless both name an index and they disagree."""
+    def split(name):
+        kind, _, index = str(name).partition(":")
+        return kind.lower(), (int(index) if index.isdigit() else None)
+
+    ka, ia = split(a)
+    kb, ib = split(b)
+    if ka != kb:
+        return False
+    return ia is None or ib is None or ia == ib
+
+
 def transformers_version() -> str:
     """What the cohere readiness error and `subtitler info` report, because the two
     failures look alike and mean different things: a version says which transformers
@@ -284,13 +300,18 @@ def load_cohere(model_size: str, device: str | None = None, compute_type: str | 
     # Ask the weights where they are instead of trusting what was asked for: an image
     # built without `load()`'s `.to(device)` answers CPUBFloat16Type to CUDA inputs and
     # the failure looks like a torch bug. This makes it say which image to rebuild.
+    #
+    # And compare the way torch names a device, not string to string: `.to("cuda")`
+    # places the weights on `cuda:0`, which is the same device said two ways. The first
+    # version of this check called that a mismatch and failed a run that was working.
     placed = str(next(model.parameters()).device)
-    if placed != device:
+    if not same_device(placed, device):
         raise RuntimeError(
             f"{repo} put its weights on {placed} while the inputs go to {device} "
             f"(device note: {note or 'none'}) — this image loads the Cohere model "
             "without moving it to the device: rebuild it"
         )
+    device = placed          # the inputs follow the weights, not the other way round
 
     _COHERE_CACHE[key] = (model, processor, device)
     return model, processor, device, note

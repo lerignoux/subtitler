@@ -338,7 +338,9 @@ def _load_cohere_with_fakes(monkeypatch, moves: bool):
         def to(self, device):
             calls["to"] = device
             if moves:
-                self.device = device
+                # real torch names the GPU it landed on: cuda is asked for, cuda:0 is
+                # what the weights report back
+                self.device = f"{device}:0" if device == "cuda" else device
             return self
 
         def parameters(self):
@@ -367,6 +369,18 @@ def _load_cohere_with_fakes(monkeypatch, moves: bool):
     return calls, transcribe.load_cohere("cohere-transcribe-2.0", "cuda")
 
 
+def test_same_device_says_whether_torch_named_the_same_place():
+    """`.to("cuda")` puts the weights on `cuda:0` and reports it that way. A check that
+    compares those two strings fails a run that is working — which the first version of
+    this check did, on the user's machine."""
+    assert transcribe.same_device("cuda:0", "cuda")
+    assert transcribe.same_device("cuda", "cuda:0")
+    assert transcribe.same_device("cuda:1", "cuda:1")
+    assert not transcribe.same_device("cuda:0", "cuda:1"), "both named a GPU"
+    assert not transcribe.same_device("cpu", "cuda")
+    assert transcribe.same_device("cpu", "cpu")
+
+
 def test_the_cohere_weights_are_placed_on_the_device_the_inputs_use(monkeypatch):
     """`from_pretrained(dtype=...)` moves the weights nowhere: they stay on CPU while
     transcribe_cohere moves the inputs, and the model answers
@@ -377,8 +391,10 @@ def test_the_cohere_weights_are_placed_on_the_device_the_inputs_use(monkeypatch)
     calls, (model, processor, device, note) = _load_cohere_with_fakes(monkeypatch, moves=True)
     assert calls["dtype"] == "bf16", "the cuda engine is asked for in bf16"
     assert calls["to"] == "cuda", "the weights, not just the inputs"
-    assert model.device == "cuda" and model.training is False
-    assert processor.startswith("processor:CohereLabs/") and device == "cuda"
+    assert model.training is False
+    assert model.device == "cuda:0", "what torch reports back"
+    assert device == "cuda:0", "the inputs are told to follow the weights there"
+    assert processor.startswith("processor:CohereLabs/")
     assert note == "", "no fallback happened"
 
 

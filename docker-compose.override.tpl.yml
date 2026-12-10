@@ -12,14 +12,20 @@ services:
       args:
         - HTTP_PROXY=http://192.168.2.3:6665
         - HTTPS_PROXY=http://192.168.2.3:6665
+        # The mirror is faster than PyPI from here, and it has the wheels uv wants.
         - UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple
+        # UV_EXCLUDE_NEWER must NOT be set: it filters packages by upload date, and a
+        # cutoff older than the pins in requirements.txt (transformers 5.27 was
+        # uploaded 2026-12-07) makes the set unsatisfiable — uv answers `only
+        # transformers<=5.13.0 is available` or drops to an sdist and dies in meson.
+        # If you need reproducibility, make it per package: UV_EXCLUDE_NEWER_PACKAGE.
         # DEBUG=1 adds pytest, httpx and pyyaml to the image so the suite can run
         # inside it (compose exec subtitler python -m pytest tests).
         - DEBUG=0
-        # The Cohere Transcribe 2 Engines are built in by default (transformers from
-        # git main, where cohere_asr_v2 lives). Set to 0 for the release build, which
-        # lists those Engines but can only run whisper.
-        - WITH_COHERE_MAIN=1
+        # WITH_COHERE_MAIN=0 (the default) is right: transformers 5.27 is the release
+        # that has the cohere_asr_v2 model type, so the image needs no git, no apt and
+        # no build from source. Set 1 only for a Cohere engine newer than 5.27.
+        - WITH_COHERE_MAIN=0
     environment:
       # without these, a fr/zh job dies when it fetches Qwen/Qwen3-4B-Instruct-2507
       - HTTP_PROXY=http://192.168.2.3:6665

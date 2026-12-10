@@ -267,8 +267,8 @@ def test_a_missing_cohere_backend_names_the_install_it_needs(monkeypatch):
     monkeypatch.setattr(transcribe, "_COHERE_READY", False)
     with pytest.raises(RuntimeError) as exc:
         transcribe.load_cohere("cohere-transcribe-2.0-nano")
-    assert "git+https://github.com/huggingface/transformers" in str(exc.value)
-    assert "WITH_COHERE_MAIN" in str(exc.value)
+    assert "5.27" in str(exc.value), "the release that added the model type"
+    assert "WITH_COHERE_MAIN" in str(exc.value), "only a newer engine needs the opt-in"
 
 
 def test_the_backend_is_asked_before_the_model_is_loaded(monkeypatch):

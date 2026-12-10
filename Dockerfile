@@ -36,19 +36,25 @@ COPY tests/ ./tests/
 # One requirements.txt: STT, torch/cuBLAS and the translator are all in, because a CPU
 # whisper is not accurate enough for the languages this project exists for.
 
-# The Cohere Transcribe 2 STT models load with transformers, and cohere_asr_v2 exists
-# on transformers main only — no release has it, so main is what gets installed here.
-# --no-deps is what keeps main from pulling its own torch over the pinned
-# torch/torchaudio pair; git is needed for this layer only (the base image ships none)
-# and is removed again. WITH_COHERE_MAIN=0 stays on the release build, which lists the
-# Cohere Engines but answers with what to install when asked to run one. The build then
-# imports it and asks: an environment that cannot import what it installed fails the
-# build instead of surfacing three steps later in the UI.
+# The Cohere Transcribe 2 STT models need the model type `cohere_asr_v2`, and
+# transformers 5.27.0 is the release that has it: it was on git main when this project
+# started, and it has since shipped, so the release install in requirements.txt *is*
+# the Cohere build. No git (this image's network cannot even apt-install it:
+# "Unable to locate package git"), no --no-deps, no second transformers to fight with
+# the first.
+#
+# WITH_COHERE_MAIN=1 is the opt-in for a Cohere model that has not been released yet.
+# Its steps are chained with && on purpose: a build that cannot get git must fail, not
+# quietly keep the release the way the layer that `;`-separated these did.
+#
+# The probe at the bottom of this layer runs either way: it asks transformers whether
+# the model class is really there, so an image that lists Cohere Engines but cannot
+# build one fails the build instead of surfacing three steps later in the UI.
 #
 # DEBUG=1 adds the test dependencies (pytest, httpx and pyyaml, which the tests import
 # to read the compose file), so the suite runs inside the image:
 #   docker compose exec subtitler python -m pytest tests
-ARG WITH_COHERE_MAIN=1
+ARG WITH_COHERE_MAIN=0
 ARG DEBUG=0
 # The torch/torchaudio pair has to come from ONE index, and not from PyPI: torchaudio
 # on PyPI declares no torch at all, so a resolver pairs wheels built for different CUDA
@@ -64,20 +70,26 @@ ARG DEBUG=0
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cu128
 ARG TORCH_VERSION=2.11.0
 RUN --mount=type=cache,target=/root/.cache/uv uv pip install --index-url ${TORCH_INDEX} "torch==${TORCH_VERSION}" "torchaudio==${TORCH_VERSION}"
-RUN --mount=type=cache,target=/root/.cache/uv uv pip install -r requirements.txt
+# --no-build: everything here ships a wheel, and a source build is what a stale
+# UV_EXCLUDE_NEWER turns this into (uv cannot find the wheel it wants and falls back to
+# an sdist, then meson and gcc spend ten minutes failing). A wheel-only image fails
+# fast instead, with uv naming the package that has no wheel.
+RUN --mount=type=cache,target=/root/.cache/uv uv pip install --no-build -r requirements.txt
 
 # What the image used to discover at click time: torchaudio's native library is only
 # dlopened when the aligner runs. A broken environment is worse than a failing build.
 RUN python -c "import importlib.metadata as m; print('torch', m.version('torch'), '| torchaudio', m.version('torchaudio'), '| soundfile', m.version('soundfile'), '| soxr', m.version('soxr'))" && \
     python -c "import torch, torchaudio, soundfile, soxr; from torchaudio.functional import forced_align, merge_tokens; print('stt deps: torch', torch.__version__, '+ torchaudio', torchaudio.__version__, '+ the aligner and both decoders load')"
-RUN --mount=type=cache,target=/root/.cache/uv if [ "$WITH_COHERE_MAIN" = "1" ]; then \\
-      apt-get update && apt-get install -y --no-install-recommends git ca-certificates; \
+RUN --mount=type=cache,target=/root/.cache/uv set -e; \
+    if [ "$WITH_COHERE_MAIN" = "1" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends git ca-certificates && \
       uv pip install --no-deps "transformers @ git+https://github.com/huggingface/transformers"; \
-      apt-get purge -y git && rm -rf /var/lib/apt/lists/*; \
-      python -c "import transformers; \
+      apt-get purge -y git; rm -rf /var/lib/apt/lists/*; \
+    fi; \
+    python -c "import transformers; \
 from transformers.models.auto.modeling_auto import MODEL_MAPPING_NAMES as M; \
-assert 'cohere_asr_v2' in M, M; print('cohere_asr_v2 on transformers', transformers.__version__)"; \
-    fi
+assert 'cohere_asr_v2' in M, M; print('cohere_asr_v2 on transformers', transformers.__version__)"
+
 RUN --mount=type=cache,target=/root/.cache/uv if [ "$DEBUG" = "1" ]; then \
       uv pip install pytest httpx pyyaml; \
     fi

@@ -219,10 +219,10 @@ def load_cohere(model_size: str, device: str | None = None, compute_type: str | 
     if not cohere_ready():
         raise RuntimeError(
             f"the {model_size} STT model is not in transformers {transformers_version()}: "
-            "cohere_asr_v2 lives on transformers main — the image builds it with "
-            "WITH_COHERE_MAIN (on by default; rebuild with --no-cache), and on a host "
-            "venv it is uv pip install --no-deps 'transformers @ "
-            "git+https://github.com/huggingface/transformers'"
+            "the cohere_asr_v2 model type landed in the 5.27 release, so update it "
+            "(pip install 'transformers>=5.27,<6'; in the image, rebuild it with "
+            "--no-cache). Only a Cohere engine newer than that release needs "
+            "--build-arg WITH_COHERE_MAIN=1"
         )
     ok, why = stt_backend_status()
     if not ok:
@@ -239,8 +239,8 @@ def load_cohere(model_size: str, device: str | None = None, compute_type: str | 
     except ImportError as e:
         raise RuntimeError(
             f"the {model_size} STT model is a transformers model: pip install -r "
-            "requirements.txt (torch, torchaudio, transformers) and, on a host venv, "
-            "transformers from git main, which is where cohere_asr_v2 lives"
+            "requirements.txt (torch, torchaudio and transformers, which is pinned to "
+            "the release that has cohere_asr_v2)"
         ) from e
 
     dev, _ = detect_device()

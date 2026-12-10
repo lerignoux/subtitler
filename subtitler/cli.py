@@ -184,8 +184,9 @@ def main(argv: list[str] | None = None) -> int:
             from .transcribe import transformers_version
 
             print(f"  note: no cohere_asr_v2 in transformers "
-                  f"{transformers_version()} — the cohere Engines above are "
-                  "listed but cannot run (build the image with WITH_COHERE_MAIN=1)")
+                  f"{transformers_version()} — the cohere Engines above are listed "
+                  "but cannot run (the 5.27 release has the model type; this image "
+                  "has an older transformers, or one that cannot be imported)")
         print(f"  weights in: {weights_dir()} (set HF_HOME to move them)")
         print(f"audio languages: {', '.join(AUDIO_LANGS)}")
         print(f"subtitle languages: {', '.join(SUB_LANGS)}")

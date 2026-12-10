@@ -47,9 +47,10 @@ soundfile>=0.12
 soxr>=0.5
 
 # --- the translator, and the Cohere Transcribe 2 Engines ---------------------------
-# cohere_asr_v2 is on transformers main only as of 5.27, so the image installs main
-# over this release; translate.py works on 4.57 and on 5.x, hence no upper pin.
-transformers>=4.57
+# 5.27 is the release that added the cohere_asr_v2 model type; below it the Cohere
+# Engines are listed and cannot run. translate.py works on 4.57 up, hence no upper
+# pin beyond the major.
+transformers>=5.27,<6
 # apply_chat_template renders the model's chat template; transformers does not
 # declare it and fails with "apply_chat_template requires jinja2".
 jinja2>=3.1

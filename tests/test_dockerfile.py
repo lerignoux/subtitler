@@ -21,7 +21,7 @@ def test_the_dependency_set_is_one_file_and_a_gpu_is_not_optional():
     gone: a CPU whisper is not accurate enough for the languages this project exists
     for, and three requirement files is how an image ends up missing one of them."""
     assert "COPY requirements.txt pyproject.toml" in DOCKERFILE
-    assert "uv pip install -r requirements.txt" in DOCKERFILE
+    assert "uv pip install -r requirements.txt" in DOCKERFILE.replace("--no-build ", "")
     assert "download.pytorch.org/whl/cpu" not in DOCKERFILE, "no CPU torch any more"
     assert "requirements-gpu.txt" not in DOCKERFILE
     assert "requirements-translate.txt" not in DOCKERFILE
@@ -140,20 +140,32 @@ def test_the_build_proves_cohere_asr_v2_is_importable():
         "the build must ask transformers whether it really has cohere_asr_v2"
 
 
-def test_cohere_needs_a_transformers_build_and_says_so():
-    """cohere_asr_v2 is on transformers main only, so the image has to build it from
-    git — and --no-deps there is what keeps main from pulling its own torch over the
-    pinned torch/torchaudio pair."""
-    line = [ln for ln in DOCKERFILE.splitlines() if "git+https://github.com/huggingface" in ln]
-    assert line, "WITH_COHERE_MAIN must install transformers from git"
-    assert "--no-deps" in line[0], "transformers from main must not replace torch"
+def test_the_cohere_opt_in_is_a_release_and_fails_when_git_cannot_be_had():
+    """cohere_asr_v2 shipped in transformers 5.27, so the default build is the release:
+    the layer that tried to apt-install git failed with `Unable to locate package git`
+    and, being `;`-separated, kept the release and said nothing. The opt-in chains with
+    && so a build that cannot get git dies instead of pretending otherwise."""
+    assert "ARG WITH_COHERE_MAIN=0" in DOCKERFILE, "the release is the default"
+    block = DOCKERFILE[DOCKERFILE.index('if [ "$WITH_COHERE_MAIN" = "1" ]'):
+                      DOCKERFILE.index("\nRUN", DOCKERFILE.index("import transformers"))]
+    assert "apt-get update && apt-get install" in block, "a failed apt must stop the build"
+    assert '"transformers @ git+' in block and "--no-deps" in block, \
+        "main must not replace the pinned torch/torchaudio pair"
 
 
-def test_the_override_template_offers_the_cohere_build():
-    """A template nobody copies is how the Cohere Engines stay unreachable: the build
-    arg has to be in the file people start from, spelled as the Dockerfile reads it."""
-    tpl = (ROOT / "docker-compose.override.tpl.yml").read_text()
-    assert "- WITH_COHERE_MAIN=1" in tpl
+def test_the_model_type_probe_runs_whatever_the_build_arg_says():
+    """Either way the build asks transformers whether the model class is really there;
+    an image that lists the Cohere Engines and cannot load one is a build failure."""
+    assert re.search(r'fi; \\\s*\n\s*python -c "import transformers', DOCKERFILE), \
+        "the probe follows the if, it is not inside it"
+    assert "cohere_asr_v2" in DOCKERFILE and "MODEL_MAPPING_NAMES" in DOCKERFILE
+
+
+def test_requirements_pin_the_transformers_that_has_the_model_type():
+    """The release pin is what makes the release the Cohere build: below 5.27 there is
+    no cohere_asr_v2 in MODEL_MAPPING_NAMES at all."""
+    req = (ROOT / "requirements.txt").read_text()
+    assert re.search(r"^transformers>=5\.27", req, re.M), req
 
 
 def test_the_served_model_and_backend_are_variables():
@@ -225,3 +237,22 @@ def test_override_template_leaves_the_runtime_proxy_active():
     active = [line for line in env.splitlines() if not line.strip().startswith("#")]
     assert any("HTTP_PROXY=" in line for line in active), \
         "a commented-out proxy is how fr/zh jobs end up failing on model downloads"
+
+
+def test_the_image_never_builds_a_package_from_source():
+    """Everything in requirements.txt ships a manylinux wheel, so uv dropping to an
+    sdist means something is wrong (a UV_EXCLUDE_NEWER older than the pins is the usual
+    cause) and the meson/gcc that follows wastes ten minutes blaming Python.h.
+    --no-build makes uv name the package that has no wheel instead."""
+    assert "uv pip install --no-build -r requirements.txt" in DOCKERFILE, \
+        "a wheel-only image, and a fast failure if a dep has none"
+
+
+def test_the_override_template_does_not_free_the_package_dates():
+    """A UV_EXCLUDE_NEWER older than the pins (transformers 5.27 was uploaded
+    2026-12-07) makes the dependency set unsatisfiable: uv answers
+    `only transformers<=5.13.0 is available`, or falls back to an sdist and dies in
+    meson. The template must not set it, and must say what to use instead."""
+    tpl = (ROOT / "docker-compose.override.tpl.yml").read_text()
+    assert "UV_EXCLUDE_NEWER=" not in tpl, "a cutoff older than the pins breaks the build"
+    assert "UV_EXCLUDE_NEWER_PACKAGE" in tpl, "the per-package escape hatch, documented"

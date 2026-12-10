@@ -230,7 +230,7 @@ def test_the_default_is_a_cohere_model_when_this_install_can_load_it(monkeypatch
 
     monkeypatch.setattr(transcribe, "_COHERE_READY", True)
     assert transcribe.default_model() in COHERE_MODELS
-    assert transcribe.default_model() == "cohere-transcribe-2.0-nano", "the CPU-friendly one"
+    assert transcribe.default_model() == "cohere-transcribe-2.0", "the accuracy one, not the tiny checkpoint"
 
     monkeypatch.setattr(transcribe, "_COHERE_READY", False)
     assert transcribe.default_model() == DEFAULT_MODEL

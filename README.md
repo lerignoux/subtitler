@@ -139,8 +139,8 @@ whisper size is never sitting next to a Cohere name unlabelled:
 
 | model | engine | what it is for |
 |---|---|---|
-| `cohere-transcribe-2.0-nano` | Cohere Transcribe 2 | ~1B params, ~2 GB RAM, the CPU-friendly one — the default when the image can load it |
-| `cohere-transcribe-2.0` | Cohere Transcribe 2 | 2B params, best accuracy, ~9 GB RAM in bf16 |
+| `cohere-transcribe-2.0` | Cohere Transcribe 2 | 2B params, best accuracy, ~9 GB RAM in bf16 — **the default** |
+| `cohere-transcribe-2.0-nano` | Cohere Transcribe 2 | ~1B params, ~2 GB RAM, the CPU-friendly one |
 | `large-v3` | Whisper (faster-whisper) | best multilingual whisper accuracy, ~5 GB VRAM in fp16 |
 | `large-v3-turbo` | Whisper | ~6x faster, slightly less accurate, ~3 GB VRAM |
 | `medium` | Whisper | CPU-friendly fallback |
@@ -159,11 +159,11 @@ pauses and sentence ends instead of trusting whisper's own segments.
 
 Two things to know before using it:
 
-- `cohere_asr_v2` is not in a transformers release yet, so the image has to build it
-  from git: `docker compose build --build-arg WITH_COHERE_MAIN=1` — the `--no-deps` in
-  that line is what keeps transformers main from pulling its own torch over the pinned
-  torch/torchaudio pair. Built without it the two models are still listed, but asking
-  for one answers with what to install, and the default stays `large-v3`.
+- `cohere_asr_v2` is not in a transformers release, so the image installs transformers
+  from git main — `--no-deps`, or main drags in its own torch over the pinned
+  torch/torchaudio pair, and `git`, which the base image does not ship. `subtitler
+  info` says which build this is: the note about `WITH_COHERE_MAIN` only appears on an
+  image built with `--build-arg WITH_COHERE_MAIN=0`.
 - `align_word_timestamps` is a torchaudio op, and torchaudio only ever has a build
   for one torch: `requirements-translate.txt` pins the pair to 2.11 because none
   exists past it. Install both from the same index (`torch torchaudio`) or the ops

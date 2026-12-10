@@ -37,12 +37,13 @@ COPY subtitler/ ./subtitler/
 # for CUDA STT and a slim image has nothing providing it.
 ARG WITH_GPU=1
 ARG WITH_TRANSLATE=1
-# The Cohere Transcribe 2 STT models load with transformers, and cohere_asr_v2 is on
-# transformers main only, not in a release. Off by default: main is a moving target,
-# and --no-deps is what keeps the pinned torch/torchaudio pair from being pulled
-# apart by it. Without this the models are still listed, they just answer with the
-# install hint instead of transcribing.
-ARG WITH_COHERE_MAIN=0
+# The Cohere Transcribe 2 STT models load with transformers, and cohere_asr_v2 exists
+# on transformers main only — no release has it, so main is what gets installed here.
+# --no-deps is what keeps main from pulling its own torch over the pinned
+# torch/torchaudio pair; git is needed for this layer only (the base image ships none)
+# and is removed again. WITH_COHERE_MAIN=0 stays on the release build, which lists the
+# Cohere Engines but answers with what to install when asked to run one.
+ARG WITH_COHERE_MAIN=1
 RUN --mount=type=cache,target=/root/.cache/uv uv pip install -r requirements.txt
 RUN --mount=type=cache,target=/root/.cache/uv if [ "$WITH_GPU" = "1" ]; then \
       uv pip install -r requirements-gpu.txt; \
@@ -55,7 +56,9 @@ RUN --mount=type=cache,target=/root/.cache/uv if [ "$WITH_TRANSLATE" = "1" ]; th
         uv pip install -r requirements-translate.txt; \
       fi; \
       if [ "$WITH_COHERE_MAIN" = "1" ]; then \
+        apt-get update && apt-get install -y --no-install-recommends git ca-certificates; \
         uv pip install --no-deps "transformers @ git+https://github.com/huggingface/transformers"; \
+        apt-get purge -y git && rm -rf /var/lib/apt/lists/*; \
       fi; \
     fi
 RUN --mount=type=cache,target=/root/.cache/uv uv pip install --no-deps -e .

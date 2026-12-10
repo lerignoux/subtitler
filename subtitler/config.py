@@ -7,7 +7,7 @@ from pathlib import Path
 
 # STT models (faster-whisper / CTranslate2 names)
 MODELS = {
-    "large-v3": "best multilingual accuracy (default, needs ~5GB VRAM in fp16)",
+    "large-v3": "best multilingual accuracy, needs ~5GB VRAM in fp16",
     "large-v3-turbo": "~6x faster, slightly less accurate, ~3GB VRAM",
     "medium": "CPU-friendly fallback",
     "small": "fast, low quality",
@@ -23,8 +23,8 @@ DEFAULT_MODEL = "large-v3"
 # what to reach for when whisper mishears the audio — it is also the forced aligner,
 # so a transcript can be timed against audio it already has.
 COHERE_MODELS = {
-    "cohere-transcribe-2.0-nano": "~1B parameters, the CPU-friendly one (~2GB of RAM)",
     "cohere-transcribe-2.0": "2B parameters, best accuracy (~9GB of RAM in bf16)",
+    "cohere-transcribe-2.0-nano": "~1B parameters, the CPU-friendly one (~2GB of RAM)",
 }
 
 

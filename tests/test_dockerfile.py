@@ -44,6 +44,23 @@ def test_torch_and_torchaudio_are_pinned_to_the_same_version():
     assert pins["torch"] == pins["torchaudio"], "a mismatched pair fails to load the ops"
 
 
+def test_transformers_is_installed_with_its_dependencies_somewhere_first():
+    """--no-deps on the git-main install is only safe because a release transformers
+    already pulled regex/tokenizers/safetensors. Without that line the git install
+    ships bare Python and the first import dies on "No module named 'regex'"."""
+    req = (ROOT / "requirements-translate.txt").read_text()
+    assert "transformers>=" in req, "the deps of transformers come from a release install"
+
+
+def test_the_build_proves_cohere_asr_v2_is_importable():
+    """A build that produces a broken environment is worse than one that fails: this
+    probe turns 'the picker blamed the release' back into a build error."""
+    assert "python -c \"import transformers" in DOCKERFILE, \
+        "the build must import what it just installed"
+    assert "assert 'cohere_asr_v2' in M" in DOCKERFILE, \
+        "the build must ask transformers whether it really has cohere_asr_v2"
+
+
 def test_cohere_needs_a_transformers_build_and_says_so():
     """cohere_asr_v2 is on transformers main only, so the image has to build it from
     git — and --no-deps there is what keeps main from pulling its own torch over the

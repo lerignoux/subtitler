@@ -6,6 +6,12 @@
 # branch) and on 5.x, so there is no upper pin here. cohere_asr_v2 is only on
 # transformers main (5.28.0.dev0) as of 5.27, so that STT model wants
 # `uv pip install "transformers[torch,audio] @ git+https://github.com/huggingface/transformers"`.
+# transformers is listed here even though the image often replaces it with git main
+# (cohere_asr_v2 needs it): this is the one install that pulls its *dependencies*
+# (regex, tokenizers, safetensors, huggingface_hub), and the git-main install is
+# --no-deps. Remove this line and that install ships bare Python with no regex —
+# "ModuleNotFoundError: No module named 'regex'" at the first import.
+transformers>=4.57
 # apply_chat_template renders the model's chat template with jinja2; transformers
 # does not declare it and fails with "apply_chat_template requires jinja2".
 jinja2>=3.1

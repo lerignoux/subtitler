@@ -59,6 +59,9 @@ RUN --mount=type=cache,target=/root/.cache/uv if [ "$WITH_TRANSLATE" = "1" ]; th
         apt-get update && apt-get install -y --no-install-recommends git ca-certificates; \
         uv pip install --no-deps "transformers @ git+https://github.com/huggingface/transformers"; \
         apt-get purge -y git && rm -rf /var/lib/apt/lists/*; \
+        python -c "import transformers; \
+from transformers.models.auto.modeling_auto import MODEL_MAPPING_NAMES as M; \
+assert 'cohere_asr_v2' in M, M; print('cohere_asr_v2 on transformers', transformers.__version__)"; \
       fi; \
     fi
 RUN --mount=type=cache,target=/root/.cache/uv uv pip install --no-deps -e .

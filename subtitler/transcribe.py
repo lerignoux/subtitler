@@ -269,7 +269,8 @@ def load_cohere(model_size: str, device: str | None = None, compute_type: str | 
         return model, processor, used, "cached"
 
     repo = cohere_id(model_size)
-    dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    # same_device, not ==: `cuda:0` is a request for the GPU too
+    dtype = torch.bfloat16 if same_device(device, "cuda") else torch.float32
 
     def load(dtype, device):
         """`from_pretrained` reads `dtype` but not the device: whatever the device is,
@@ -288,7 +289,7 @@ def load_cohere(model_size: str, device: str | None = None, compute_type: str | 
         model = load(dtype, device)
         processor = AutoProcessor.from_pretrained(repo)
     except Exception as e:
-        if device != "cuda":
+        if not same_device(device, "cuda"):
             raise RuntimeError(f"could not load {repo}: {e} — {MODEL_DOWNLOAD_HINT}") from e
         device, dtype = "cpu", torch.float32
         note = str(e)
@@ -478,6 +479,19 @@ def _join_chunks(parts: list[str]) -> str:
     return out
 
 
+def moved_to_dtype(inputs, dtype):
+    """Put the batch on the model's dtype, and only the tensors that carry numbers.
+
+    `attention_mask` is an int: casting it to bf16 alongside the features is how a
+    batch ends up attending to nothing, and `input_features` is float32 while the
+    weights are bf16, which is the type error this is here to avoid."""
+    for name in list(inputs):
+        value = inputs[name]
+        if hasattr(value, "is_floating_point") and value.is_floating_point():
+            inputs[name] = value.to(dtype=dtype)
+    return inputs
+
+
 def transcribe_cohere(audio: Path, model_size: str, language: str = "auto",
                       device: str | None = None, compute_type: str | None = None,
                       progress=None) -> Transcript:
@@ -485,9 +499,18 @@ def transcribe_cohere(audio: Path, model_size: str, language: str = "auto",
     import torch
 
     lang = None if language in (None, "auto") else language
-    dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    # Ask the model what it is rather than comparing the device to a string. This asked
+    # `device == "cuda"`, and load_cohere hands back the name torch gave the weights
+    # (`cuda:0`), so the answer was False and the inputs went out float32 while the
+    # weights were bf16:
+
+    #     Input type (float) and bias type (c10::BFloat16) should be the same
+
+    # The weights also know when they fell back to CPU fp32, which is the other half of
+    # why the dtype must not be guessed from the request.
+    dtype = next(model.parameters()).dtype
     inputs = processor.apply_transcription_request(str(audio), language=lang)
-    inputs = inputs.to(device, dtype=dtype)
+    inputs = moved_to_dtype(inputs.to(device), dtype)
     with torch.inference_mode():
         out = model.generate(**inputs, return_alignment_logits=True)
     texts = processor.decode(out.sequences, skip_special_tokens=True)

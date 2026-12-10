@@ -454,3 +454,63 @@ def test_characters_the_aligner_skipped_sit_between_their_neighbours():
         (2, 0.4, 0.88), (3, 0.88, 1.36), (4, 1.36, 1.84),      # 冒 晶 。 across the gap
         (5, 1.84, 2.0), (6, 2.0, 2.48),                       # 给 谁 are timed again
     ]
+
+
+def test_the_inputs_take_the_dtype_the_weights_have_not_the_one_the_device_implies(monkeypatch):
+    """The Cohere run asked `device == "cuda"` to pick the dtype, and load_cohere hands
+    back the name torch gave the weights: `cuda:0`. So the check answered False, the
+    features went out float32, and the first conv layer said
+
+        Input type (float) and bias type (c10::BFloat16) should be the same
+
+    Ask the model. And leave `attention_mask` an int: casting it to bf16 with the
+    features is how the model ends up attending to nothing."""
+    seen = {}
+
+    class T:
+        def __init__(self, dtype, floating=True):
+            self.dtype, self._float = dtype, floating
+
+        def is_floating_point(self):
+            return self._float
+
+        def to(self, device=None, dtype=None):
+            self.dtype = dtype or self.dtype
+            return self
+
+    class Encoding(dict):
+        def to(self, device):
+            seen["device"] = device
+            return self
+
+    class Model:
+        def parameters(self):
+            return iter([T("bf16")])
+
+        def generate(self, **inputs):
+            seen["input_dtypes"] = {k: (v.dtype, v.is_floating_point())
+                                    for k, v in inputs.items()
+                                    if hasattr(v, "is_floating_point")}
+            return types.SimpleNamespace(sequences=["你好"], alignment_logits=[])
+
+    class Processor:
+        def apply_transcription_request(self, path, language=None):
+            return Encoding(input_features=T("float32"), attention_mask=T("int64", False),
+                            audio_chunk_index=T("int64", False))
+
+        def decode(self, sequences, skip_special_tokens=True):
+            return list(sequences)
+
+        def align_word_timestamps(self, texts, logits, mask, **kw):
+            return [{"chunks": [{"text": "你好", "timestamp": (0.0, 0.5)}]}]
+
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(
+        bfloat16="bf16", float32="float32",
+        inference_mode=lambda: __import__("contextlib").nullcontext()))
+    monkeypatch.setattr(transcribe, "load_cohere",
+                        lambda size, dev, ct: (Model(), Processor(), "cuda:0", ""))
+    tr = transcribe.transcribe_cohere(Path("x.wav"), "cohere-transcribe-2.0")
+    assert seen["device"] == "cuda:0"
+    assert seen["input_dtypes"]["input_features"] == ("bf16", True)
+    assert seen["input_dtypes"]["attention_mask"] == ("int64", False)
+    assert tr.segments[0].text == "你好"

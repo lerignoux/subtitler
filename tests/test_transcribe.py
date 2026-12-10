@@ -322,14 +322,14 @@ def test_readiness_reads_the_mapping_key_not_its_class_names(monkeypatch):
     assert transcribe.cohere_ready() is False
 
 
-def test_the_cohere_weights_are_placed_on_the_device_the_inputs_use(monkeypatch):
-    """`from_pretrained(dtype=...)` moves the weights nowhere: they stay on CPU while
-    transcribe_cohere moves the inputs, and the model answers
-        Input type (CUDABFloat16Type) and weight type (CPUBFloat16Type)
-        should be the same
-    on the first conv layer. The weights have to follow, and here that is all this
-    fake can be asked about — which is exactly why it is asked."""
+def _load_cohere_with_fakes(monkeypatch, moves: bool):
+    """Drive load_cohere against a torch/transformers fake. `moves` says whether the
+    fake honours `.to(device)` — which is how an image built before the fix behaves."""
     calls = {}
+
+    class FakeParam:
+        def __init__(self, device):
+            self.device = device
 
     class FakeModel:
         def __init__(self, dtype):
@@ -337,8 +337,12 @@ def test_the_cohere_weights_are_placed_on_the_device_the_inputs_use(monkeypatch)
 
         def to(self, device):
             calls["to"] = device
-            self.device = device
+            if moves:
+                self.device = device
             return self
+
+        def parameters(self):
+            return iter([FakeParam(self.device)])
 
         def eval(self):
             self.training = False
@@ -359,12 +363,32 @@ def test_the_cohere_weights_are_placed_on_the_device_the_inputs_use(monkeypatch)
     monkeypatch.setitem(sys.modules, "transformers", transformers_stub)
     monkeypatch.setattr(transcribe, "cohere_ready", lambda: True)
     monkeypatch.setattr(transcribe, "stt_backend_status", lambda: (True, "stub"))
-    monkeypatch.delattr(transcribe, "_COHERE_CACHE", None)
     transcribe._COHERE_CACHE = {}
+    return calls, transcribe.load_cohere("cohere-transcribe-2.0", "cuda")
 
-    model, processor, device, note = transcribe.load_cohere("cohere-transcribe-2.0", "cuda")
+
+def test_the_cohere_weights_are_placed_on_the_device_the_inputs_use(monkeypatch):
+    """`from_pretrained(dtype=...)` moves the weights nowhere: they stay on CPU while
+    transcribe_cohere moves the inputs, and the model answers
+        Input type (CUDABFloat16Type) and weight type (CPUBFloat16Type)
+        should be the same
+    on the first conv layer. The weights have to follow, and here that is all this
+    fake can be asked about — which is exactly why it is asked."""
+    calls, (model, processor, device, note) = _load_cohere_with_fakes(monkeypatch, moves=True)
     assert calls["dtype"] == "bf16", "the cuda engine is asked for in bf16"
     assert calls["to"] == "cuda", "the weights, not just the inputs"
     assert model.device == "cuda" and model.training is False
     assert processor.startswith("processor:CohereLabs/") and device == "cuda"
     assert note == "", "no fallback happened"
+
+
+def test_an_image_that_cannot_move_its_weights_says_so_instead_of_blaming_torch(monkeypatch):
+    """An image built without the `.to(device)` answers exactly the torch error above.
+    Ask the weights where they are, and report that instead of a type mismatch the
+    reader has to guess the cause of."""
+    with pytest.raises(RuntimeError) as exc:
+        _load_cohere_with_fakes(monkeypatch, moves=False)
+    msg = str(exc.value)
+    assert "cpu" in msg and "cuda" in msg, "names both devices"
+    assert "rebuild" in msg, "and what to do about it"
+

@@ -247,7 +247,10 @@ def load_cohere(model_size: str, device: str | None = None, compute_type: str | 
     device = device or dev
     key = (model_size, device)
     if key in _COHERE_CACHE:
-        return (*_COHERE_CACHE[key], device, "cached")
+        # the device the weights are actually on, not the one that was asked for: a
+        # model that fell back to CPU must not be handed back as if it were on cuda
+        model, processor, used = _COHERE_CACHE[key]
+        return model, processor, used, "cached"
 
     repo = cohere_id(model_size)
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
@@ -278,7 +281,18 @@ def load_cohere(model_size: str, device: str | None = None, compute_type: str | 
     else:
         note = ""
 
-    _COHERE_CACHE[key] = (model, processor)
+    # Ask the weights where they are instead of trusting what was asked for: an image
+    # built without `load()`'s `.to(device)` answers CPUBFloat16Type to CUDA inputs and
+    # the failure looks like a torch bug. This makes it say which image to rebuild.
+    placed = str(next(model.parameters()).device)
+    if placed != device:
+        raise RuntimeError(
+            f"{repo} put its weights on {placed} while the inputs go to {device} "
+            f"(device note: {note or 'none'}) — this image loads the Cohere model "
+            "without moving it to the device: rebuild it"
+        )
+
+    _COHERE_CACHE[key] = (model, processor, device)
     return model, processor, device, note
 
 

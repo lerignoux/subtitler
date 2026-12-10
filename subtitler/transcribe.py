@@ -250,21 +250,33 @@ def load_cohere(model_size: str, device: str | None = None, compute_type: str | 
         return (*_COHERE_CACHE[key], device, "cached")
 
     repo = cohere_id(model_size)
-    note = ""
-    try:
-        dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    dtype = torch.bfloat16 if device == "cuda" else torch.float32
+
+    def load(dtype, device):
+        """`from_pretrained` reads `dtype` but not the device: whatever the device is,
+        the weights land on CPU, and the first layer answers
+
+            Input type (CUDABFloat16Type) and weight type (CPUBFloat16Type)
+            should be the same
+
+        the moment the inputs (which transcribe_cohere does move) reach them. Ask
+        after loading, before anything is run."""
         model = AutoModelForSpeechSeq2Seq.from_pretrained(repo, dtype=dtype)
-        model.eval()
+        model.to(device)
+        return model.eval()
+
+    try:
+        model = load(dtype, device)
         processor = AutoProcessor.from_pretrained(repo)
     except Exception as e:
         if device != "cuda":
             raise RuntimeError(f"could not load {repo}: {e} — {MODEL_DOWNLOAD_HINT}") from e
-        device = "cpu"
-        dtype = torch.float32
+        device, dtype = "cpu", torch.float32
         note = str(e)
-        model = AutoModelForSpeechSeq2Seq.from_pretrained(repo, dtype=dtype)
-        model.eval()
+        model = load(dtype, device)
         processor = AutoProcessor.from_pretrained(repo)
+    else:
+        note = ""
 
     _COHERE_CACHE[key] = (model, processor)
     return model, processor, device, note
@@ -401,7 +413,10 @@ def transcribe_cohere(audio: Path, model_size: str, language: str = "auto",
     with torch.inference_mode():
         out = model.generate(**inputs, return_alignment_logits=True)
     texts = processor.decode(out.sequences, skip_special_tokens=True)
-    # one text per chunk of the audio, one alignment per audio (absolute times)
+    # one text per chunk of the audio, one alignment per audio (absolute times).
+    # The logits stay where the model put them: they are frames x vocab (~1 GB for a
+    # long chunk), and torchaudio's forced_align, which align_word_timestamps ends up
+    # calling, has a CUDA kernel.
     aligned = processor.align_word_timestamps(
         texts, out.alignment_logits, inputs["attention_mask"],
         language=lang, audio_chunk_index=inputs["audio_chunk_index"])

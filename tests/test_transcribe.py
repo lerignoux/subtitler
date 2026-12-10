@@ -320,3 +320,51 @@ def test_readiness_reads_the_mapping_key_not_its_class_names(monkeypatch):
     del mapping.MODEL_MAPPING_NAMES["cohere_asr_v2"]      # a release build
     monkeypatch.setattr(transcribe, "_COHERE_READY", None)
     assert transcribe.cohere_ready() is False
+
+
+def test_the_cohere_weights_are_placed_on_the_device_the_inputs_use(monkeypatch):
+    """`from_pretrained(dtype=...)` moves the weights nowhere: they stay on CPU while
+    transcribe_cohere moves the inputs, and the model answers
+        Input type (CUDABFloat16Type) and weight type (CPUBFloat16Type)
+        should be the same
+    on the first conv layer. The weights have to follow, and here that is all this
+    fake can be asked about — which is exactly why it is asked."""
+    calls = {}
+
+    class FakeModel:
+        def __init__(self, dtype):
+            self.dtype, self.device, self.training = dtype, "cpu", True
+
+        def to(self, device):
+            calls["to"] = device
+            self.device = device
+            return self
+
+        def eval(self):
+            self.training = False
+            return self
+
+    class FakeAutoModel:
+        @classmethod
+        def from_pretrained(cls, repo, dtype=None):
+            calls["repo"], calls["dtype"] = repo, dtype
+            return FakeModel(dtype)
+
+    torch_stub = types.SimpleNamespace(bfloat16="bf16", float32="f32")
+    transformers_stub = types.SimpleNamespace(
+        AutoModelForSpeechSeq2Seq=FakeAutoModel,
+        AutoProcessor=types.SimpleNamespace(from_pretrained=lambda repo: f"processor:{repo}"),
+    )
+    monkeypatch.setitem(sys.modules, "torch", torch_stub)
+    monkeypatch.setitem(sys.modules, "transformers", transformers_stub)
+    monkeypatch.setattr(transcribe, "cohere_ready", lambda: True)
+    monkeypatch.setattr(transcribe, "stt_backend_status", lambda: (True, "stub"))
+    monkeypatch.delattr(transcribe, "_COHERE_CACHE", None)
+    transcribe._COHERE_CACHE = {}
+
+    model, processor, device, note = transcribe.load_cohere("cohere-transcribe-2.0", "cuda")
+    assert calls["dtype"] == "bf16", "the cuda engine is asked for in bf16"
+    assert calls["to"] == "cuda", "the weights, not just the inputs"
+    assert model.device == "cuda" and model.training is False
+    assert processor.startswith("processor:CohereLabs/") and device == "cuda"
+    assert note == "", "no fallback happened"

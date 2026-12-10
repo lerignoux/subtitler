@@ -23,6 +23,12 @@ nvidia-cublas-cu12>=12.4,<13
 # torchaudio's ops are compiled against one torch, so the two must be the same
 # version. 2.11 is the newest pair that has a torchaudio build at all (none exists
 # for 2.12+), and the Cohere aligner's word timestamps are a torchaudio op.
+#
+# The version alone is not enough: torchaudio on PyPI declares no torch at all, so a
+# resolver will pair it with any torch and the two CUDA lines then disagree --
+# libtorchaudio.so is dlopened when the aligner runs, and fails there. The image
+# therefore installs the pair from one PyTorch index (TORCH_INDEX, cu128) before this
+# file, and these pins only keep it honest about the release line.
 torch>=2.11,<2.12
 torchaudio>=2.11,<2.12
 

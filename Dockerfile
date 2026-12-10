@@ -50,8 +50,24 @@ COPY tests/ ./tests/
 #   docker compose exec subtitler python -m pytest tests
 ARG WITH_COHERE_MAIN=1
 ARG DEBUG=0
+# The torch/torchaudio pair has to come from ONE index, and not from PyPI: torchaudio
+# on PyPI declares no torch at all, so a resolver pairs wheels built for different CUDA
+# lines. torch 2.11 on PyPI is the cu130 build, and a torchaudio built for another line
+# dies at call time with
+#   Could not load this library: .../torchaudio/lib/libtorchaudio.so
+# which is the Cohere Engines' word aligner -- several GB into a job.
+#
+# cu128 is the variant here because ctranslate2 loads libcublas.so.12 by name (see the
+# LD_LIBRARY_PATH at the bottom). Another CUDA line: --build-arg
+# TORCH_INDEX=https://download.pytorch.org/whl/cu130
+ARG TORCH_INDEX=https://download.pytorch.org/whl/cu128
+RUN --mount=type=cache,target=/root/.cache/uv uv pip install --index-url ${TORCH_INDEX} "torch==2.11.*" "torchaudio==2.11.*"
 RUN --mount=type=cache,target=/root/.cache/uv uv pip install -r requirements.txt
-RUN --mount=type=cache,target=/root/.cache/uv if [ "$WITH_COHERE_MAIN" = "1" ]; then \
+
+# What the image used to discover at click time: torchaudio's native library is only
+# dlopened when the aligner runs. A broken environment is worse than a failing build.
+RUN python -c "import torch, torchaudio; from torchaudio.functional import forced_align, merge_tokens; print('aligner: torch', torch.__version__, '+ torchaudio', torchaudio.__version__)"
+RUN --mount=type=cache,target=/root/.cache/uv if [ "$WITH_COHERE_MAIN" = "1" ]; then \\
       apt-get update && apt-get install -y --no-install-recommends git ca-certificates; \
       uv pip install --no-deps "transformers @ git+https://github.com/huggingface/transformers"; \
       apt-get purge -y git && rm -rf /var/lib/apt/lists/*; \

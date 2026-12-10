@@ -46,6 +46,25 @@ def test_torch_and_torchaudio_are_pinned_to_the_same_version():
     assert pins["torch"] == pins["torchaudio"], "a mismatched pair fails to load the ops"
 
 
+def test_the_torch_pair_is_installed_from_one_index():
+    """PyPI's torchaudio declares no torch, so a resolver happily pairs a torch built
+    for one CUDA line with a torchaudio built for another. The pair then dies at call
+    time — "Could not load this library: .../torchaudio/lib/libtorchaudio.so" — which
+    is the Cohere word aligner, several gigabytes into a job."""
+    assert "ARG TORCH_INDEX=" in DOCKERFILE
+    pair = [ln for ln in DOCKERFILE.splitlines() if "--index-url ${TORCH_INDEX}" in ln]
+    assert pair, "torch and torchaudio must be installed from one index"
+    assert "torch==" in pair[0] and "torchaudio==" in pair[0], "the pair, in one command"
+    assert "/whl/cu1" in DOCKERFILE, "a CUDA line: this project has no CPU build"
+
+
+def test_the_build_proves_torchaudio_loads():
+    """libtorchaudio.so is dlopened when the aligner runs, not at import. The build
+    asks for the symbols the Cohere processor imports instead of finding out later."""
+    assert "from torchaudio.functional import forced_align" in DOCKERFILE, \
+        "forced_align and merge_tokens are what align_word_timestamps calls"
+
+
 def test_transformers_is_installed_with_its_dependencies_somewhere_first():
     """--no-deps on the git-main install is only safe because a release transformers
     already pulled regex/tokenizers/safetensors. Without that line the git install

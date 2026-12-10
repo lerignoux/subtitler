@@ -166,7 +166,9 @@ Two things to know before using it:
   image built with `--build-arg WITH_COHERE_MAIN=0`.
 - `align_word_timestamps` is a torchaudio op, and torchaudio only ever has a build
   for one torch: `requirements.txt` pins the pair to 2.11 because none exists past
-  it. Install both from the same index (`torch torchaudio`) or the ops fail to load.
+  it. The pin is not enough on its own — torchaudio on PyPI declares no torch, so a
+  resolver pairs it with any torch and the CUDA lines disagree. The image installs
+  the pair from one PyTorch index instead (`TORCH_INDEX`, `cu128`).
 
 What the served prompt looks like is not a free choice: it is the instruction the
 model was trained on, copied out of its model card. The small sizes (1.8B, and
@@ -196,6 +198,7 @@ Two build args are left, and both default to what you want:
 
 | arg | default | what it does |
 |---|---|---|
+| `TORCH_INDEX` | `https://download.pytorch.org/whl/cu128` | the index the torch/torchaudio pair is installed from. `cu128` because ctranslate2 loads `libcublas.so.12`; use `cu130` only if your driver needs CUDA 13 |
 | `WITH_COHERE_MAIN` | `1` | installs transformers from git main, the only place `cohere_asr_v2` exists. `0` keeps the release, which lists the Cohere Engines but cannot run them |
 | `DEBUG` | `0` | adds pytest, httpx and pyyaml so the suite runs inside the image: `docker compose exec subtitler python -m pytest tests` |
 A GPU that needs no CUDA of its own: the `LD_LIBRARY_PATH` in the image points at the
@@ -306,12 +309,13 @@ re-encodes the video with no text at all.
 | `open() got an unexpected keyword argument 'metadata_errors'` | faster-whisper 1.2 needs `12.3 <= av < 19` (av 19 removed the kwarg, faster-whisper has no newer release). Rebuild with `--no-cache`; check with `podman-compose exec subtitler python3 -c "import av,faster_whisper;print(av.__version__, faster_whisper.__version__)"` |
 | `Failed to copy ... No space left on device` while installing torch | the CUDA torch is ~6GB unpacked once the `nvidia-*-cu13` deps come with it, and the `--mount=type=cache,target=/root/.cache/uv` layer cache lives on the same disk. Prune it (`podman image prune`, `buildah rm`) and build on a filesystem with room |
 | `WARNING: Invalid HTTP request received` | something is speaking TLS to the plain HTTP port; open `http://127.0.0.1:8765` explicitly, or point your proxy at `proxy_pass http://127.0.0.1:8765;` |
+| `Could not load this library: .../torchaudio/lib/libtorchaudio.so` | torch and torchaudio are not the same build. `subtitler info` prints an `aligner:` line naming it. Rebuild: the Dockerfile installs the pair from one index (`TORCH_INDEX`) |
 | `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but the image has no cuBLAS 12, which `nvidia-cublas-cu12` in requirements.txt is supposed to provide. Rebuild with `--no-cache`, or mount the host libs; `subtitler info` prints why cuda is off |
 | a job dies at the translation step with `-> 503:` and no body | the container's HTTP_PROXY was aimed at the translator: `NO_PROXY` must list `localhost,127.0.0.1,hy-mt3`. The code ignores the proxy for that call anyway, so this is an image from before the fix — rebuild it |
 | `could not load Qwen/Qwen3-4B-Instruct-2507` or a job stuck at 0% "downloading … weights" | the container has no direct internet: runtime proxy in `docker-compose.override.yml` (see Network and model weights) or pre-download into `~/models/subtitler/hf` |
 | `The task translation has been removed from transformers` | an old image built against `transformers>=4.44`. Rebuild (`docker compose build --no-cache`): the translator is a chat model driven by `subtitler/translate.py`, no `translation` pipeline involved |
 | a fr/zh job dies on `http://hy-mt3:8080 -> ...` | the llama.cpp container is not up, or still loading its 19.5 GB (`docker compose logs hy-mt3` waits for "listening on"); `subtitler info` shows which endpoint the app container is actually asking |
 | the translated text contains `Traduction en français :` or `**` | an old image without the leak guard, or a translator too small for the prompt shape. The cue is retried with no background information since this branch; check `translator=` in `/api/health` |
-| `-m cohere-*` dies on `cohere_asr_v2` (`KeyError`, or `unsupported model type`) | `cohere_asr_v2` is not in a transformers release, and the image installs a release: `uv pip install "transformers[torch,audio] @ git+https://github.com/huggingface/transformers"` (or `pip` in the container) |
-| `ImportError: align_word_timestamps requires the torchaudio library` | torchaudio is missing, or torch and torchaudio are not the same version (its ops are compiled against one torch). Reinstall the pair together: `uv pip install torch>=2.11,\'<2.12\' torchaudio>=2.11,\'<2.12\'` |
+| `-m cohere-*` dies on `cohere_asr_v2` (`KeyError`, or `unsupported model type`) | `cohere_asr_v2` is not in a transformers release: the image was built with `--build-arg WITH_COHERE_MAIN=0`. Rebuild without that arg |
+| `ImportError: align_word_timestamps requires the torchaudio library` | torchaudio is missing, or torch and torchaudio are not the same build (its ops are compiled against one torch, and loaded from one index). Same fix as the row above |
 | the transcript is missing syllables, or a Cue is a single letter | an old image that built cue text from the Aligner's words instead of the Transcript. Only the timings come from the Aligner — a Glossary stops matching when 英伟达 becomes 英达 |

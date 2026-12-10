@@ -256,6 +256,27 @@ def test_a_missing_cohere_backend_names_the_install_it_needs(monkeypatch):
     assert "WITH_COHERE_MAIN" in str(exc.value)
 
 
+def test_the_aligner_is_asked_before_the_model_is_loaded(monkeypatch):
+    """The Cohere Engines' word timestamps are a torchaudio op, and its native library
+    only fails to load when it is called — after several GB of weights went into RAM.
+    The guard runs first, and `subtitler info` prints the same answer."""
+    monkeypatch.setattr(transcribe, "_COHERE_READY", True)
+    monkeypatch.setattr(transcribe, "aligner_status", lambda: (False, "OSError: libtorchaudio.so"))
+    with pytest.raises(RuntimeError) as exc:
+        transcribe.load_cohere("cohere-transcribe-2.0")
+    assert "libtorchaudio.so" in str(exc.value)
+    assert "TORCH_INDEX" in str(exc.value), "the fix is one index for the pair"
+
+
+def test_the_aligner_answer_is_a_version_or_a_reason():
+    ok, why = transcribe.aligner_status()
+    assert isinstance(ok, bool) and why, "a bool, and what to print next to it"
+    if ok:
+        assert "." in why, "a version, not a bare module"
+    else:
+        assert ":" in why, "an exception type and its message"
+
+
 def test_readiness_reads_the_mapping_key_not_its_class_names(monkeypatch):
     """MODEL_MAPPING_NAMES is keyed by model type and valued by class name. Asking
     its values made a correct transformers-main install look like a release one, so

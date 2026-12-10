@@ -170,6 +170,23 @@ def default_model() -> str:
     return next(iter(COHERE_MODELS)) if cohere_ready() else DEFAULT_MODEL
 
 
+def aligner_status() -> tuple[bool, str]:
+    """(ok, version or why not) for the torchaudio op the Cohere Engines' word
+    timestamps are made of.
+
+    Asked before a multi-GB model is loaded, because a torchaudio built for a
+    different CUDA line than the torch beside it fails here, not at the first cue:
+    "Could not load this library: .../torchaudio/lib/libtorchaudio.so".
+    """
+    try:
+        import torchaudio
+        from torchaudio.functional import forced_align, merge_tokens
+
+        return True, getattr(torchaudio, "__version__", "?")
+    except Exception as e:
+        return False, f"{type(e).__name__}: {e}"
+
+
 def transformers_version() -> str:
     """What the cohere readiness error and `subtitler info` report, because the two
     failures look alike and mean different things: a version says which transformers
@@ -194,6 +211,15 @@ def load_cohere(model_size: str, device: str | None = None, compute_type: str | 
             "venv it is uv pip install --no-deps 'transformers @ "
             "git+https://github.com/huggingface/transformers'"
         )
+    ok, why = aligner_status()
+    if not ok:
+        raise RuntimeError(
+            f"the {model_size} Engine needs torchaudio for word timestamps: {why}. "
+            "torch and torchaudio must be the same version and come from one index "
+            "(the image sets TORCH_INDEX for exactly that); `subtitler info` prints "
+            "the aligner status"
+        )
+
     try:
         import torch
         from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor

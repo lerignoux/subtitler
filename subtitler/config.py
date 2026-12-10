@@ -146,7 +146,7 @@ def font_for(lang: str) -> dict | None:
 
 
 # ctranslate2 dlopen()s these when device="cuda": the driver (injected by the
-# container runtime) and cuBLAS 12 (not in a slim image, see requirements-gpu.txt).
+# container runtime) and cuBLAS 12 (which a slim image has no idea about).
 CUDA_LIBS = ("libcuda.so.1", "libcublas.so.12")
 
 
@@ -177,7 +177,7 @@ def cuda_status() -> tuple[bool, str]:
     missing = cuda_libs_ok()
     if missing:
         return False, (f"GPU visible but {missing} cannot be loaded "
-                       "(build with --build-arg WITH_GPU=1)")
+                       "(nvidia-cublas-cu12 is in requirements.txt, or mount the host CUDA libs)")
     return True, ""
 
 

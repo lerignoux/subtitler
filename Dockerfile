@@ -29,40 +29,38 @@ FROM base AS subtitler
 
 WORKDIR /app/subtitler
 
-# STT deps first (fast layer), then the optional fr/zh translation deps (torch is heavy).
-COPY requirements.txt requirements-gpu.txt requirements-translate.txt pyproject.toml README.md ./
+COPY requirements.txt pyproject.toml README.md ./
 COPY subtitler/ ./subtitler/
+COPY tests/ ./tests/
 
-# WITH_GPU=1 installs cuBLAS 12 (~600MB wheel): ctranslate2 dlopen()s libcublas.so.12
-# for CUDA STT and a slim image has nothing providing it.
-ARG WITH_GPU=1
-ARG WITH_TRANSLATE=1
+# One requirements.txt: STT, torch/cuBLAS and the translator are all in, because a CPU
+# whisper is not accurate enough for the languages this project exists for.
+
 # The Cohere Transcribe 2 STT models load with transformers, and cohere_asr_v2 exists
 # on transformers main only — no release has it, so main is what gets installed here.
 # --no-deps is what keeps main from pulling its own torch over the pinned
 # torch/torchaudio pair; git is needed for this layer only (the base image ships none)
 # and is removed again. WITH_COHERE_MAIN=0 stays on the release build, which lists the
-# Cohere Engines but answers with what to install when asked to run one.
+# Cohere Engines but answers with what to install when asked to run one. The build then
+# imports it and asks: an environment that cannot import what it installed fails the
+# build instead of surfacing three steps later in the UI.
+#
+# DEBUG=1 adds the test dependencies (pytest, httpx and pyyaml, which the tests import
+# to read the compose file), so the suite runs inside the image:
+#   docker compose exec subtitler python -m pytest tests
 ARG WITH_COHERE_MAIN=1
+ARG DEBUG=0
 RUN --mount=type=cache,target=/root/.cache/uv uv pip install -r requirements.txt
-RUN --mount=type=cache,target=/root/.cache/uv if [ "$WITH_GPU" = "1" ]; then \
-      uv pip install -r requirements-gpu.txt; \
-    fi
-RUN --mount=type=cache,target=/root/.cache/uv if [ "$WITH_TRANSLATE" = "1" ]; then \
-      if [ "$WITH_GPU" = "1" ]; then \
-        uv pip install -r requirements-translate.txt; \
-      else \
-        uv pip install --index-url https://download.pytorch.org/whl/cpu torch torchaudio; \
-        uv pip install -r requirements-translate.txt; \
-      fi; \
-      if [ "$WITH_COHERE_MAIN" = "1" ]; then \
-        apt-get update && apt-get install -y --no-install-recommends git ca-certificates; \
-        uv pip install --no-deps "transformers @ git+https://github.com/huggingface/transformers"; \
-        apt-get purge -y git && rm -rf /var/lib/apt/lists/*; \
-        python -c "import transformers; \
+RUN --mount=type=cache,target=/root/.cache/uv if [ "$WITH_COHERE_MAIN" = "1" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends git ca-certificates; \
+      uv pip install --no-deps "transformers @ git+https://github.com/huggingface/transformers"; \
+      apt-get purge -y git && rm -rf /var/lib/apt/lists/*; \
+      python -c "import transformers; \
 from transformers.models.auto.modeling_auto import MODEL_MAPPING_NAMES as M; \
 assert 'cohere_asr_v2' in M, M; print('cohere_asr_v2 on transformers', transformers.__version__)"; \
-      fi; \
+    fi
+RUN --mount=type=cache,target=/root/.cache/uv if [ "$DEBUG" = "1" ]; then \
+      uv pip install pytest httpx pyyaml; \
     fi
 RUN --mount=type=cache,target=/root/.cache/uv uv pip install --no-deps -e .
 
@@ -73,7 +71,7 @@ COPY tools/ ./tools/
 RUN if [ ! -f web/vendor/ffmpeg/core/dist/esm/ffmpeg-core.wasm ]; then ./tools/fetch_wasm.sh; fi
 
 # Where uv pip put the nvidia wheels. torch >= 2.15 ships CUDA 13 (libcublas.so.13),
-# the wrong soname for ctranslate2, so cuBLAS 12 must come from requirements-gpu.txt.
+# the wrong soname for ctranslate2, so cuBLAS 12 comes from requirements.txt.
 ENV LD_LIBRARY_PATH=/app/.venv/lib/python3.12/site-packages/nvidia/cublas/lib
 ENV HF_HOME=/app/models \
     SUBTITLER_HOST=0.0.0.0 \

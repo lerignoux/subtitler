@@ -165,9 +165,8 @@ Two things to know before using it:
   info` says which build this is: the note about `WITH_COHERE_MAIN` only appears on an
   image built with `--build-arg WITH_COHERE_MAIN=0`.
 - `align_word_timestamps` is a torchaudio op, and torchaudio only ever has a build
-  for one torch: `requirements-translate.txt` pins the pair to 2.11 because none
-  exists past it. Install both from the same index (`torch torchaudio`) or the ops
-  fail to load.
+  for one torch: `requirements.txt` pins the pair to 2.11 because none exists past
+  it. Install both from the same index (`torch torchaudio`) or the ops fail to load.
 
 What the served prompt looks like is not a free choice: it is the instruction the
 model was trained on, copied out of its model card. The small sizes (1.8B, and
@@ -181,22 +180,26 @@ in the subtitle.
 - The image vendors `@ffmpeg/core` (~31MB) at build time; `tools/fetch_wasm.sh`
   does the download when it is not already on disk.
 
-### GPU
+### GPU, and the one requirements.txt
 
-`WITH_GPU=1` (the default) installs cuBLAS 12: ctranslate2 loads `libcublas.so.12`
-by name, a slim image has none, and torch ≥ 2.15 ships CUDA 13 (`libcublas.so.13`)
-so it no longer provides it. That wheel is ~600MB — use `--build-arg WITH_GPU=0`
-for a slim CPU-only image, or mount the host's CUDA 12 libraries instead (the
-override template shows both).
+There is no CPU build, and there used to be three dependency files. Both are gone:
+a CPU whisper is not accurate enough for the languages this project exists for, so
+`requirements.txt` is the single list — faster-whisper, ctranslate2's cuBLAS 12, the
+torch/torchaudio pair, transformers and the web service.
 
-`WITH_GPU=0` also picks the **CPU torch**, because PyPI's linux `torch` wheel *is*
-the CUDA build: ~1GB of wheels, ~6GB unpacked once the `nvidia-*-cu13` deps come
-with it. On a machine with a few GB free the image build dies halfway through that
-(`Failed to copy ... No space left on device`), so with no GPU the torch wheel comes
-from `https://download.pytorch.org/whl/cpu` instead (~200MB, 780MB unpacked). The
-in-process translator and the `cohere-transcribe` STT models both run fine on CPU.
-(`WITH_TRANSLATE=0` skips torch, torchaudio and transformers entirely — no fr/zh
-subtitles, no Cohere Engines.)
+cuBLAS 12 comes from `nvidia-cublas-cu12`: ctranslate2 loads `libcublas.so.12` by
+name, a slim image has none, and torch ≥ 2.15 ships CUDA 13 (`libcublas.so.13`) so
+it no longer provides it. If the ~600MB wheel is not wanted, mount the host's CUDA 12
+libraries instead — the override template shows both.
+
+Two build args are left, and both default to what you want:
+
+| arg | default | what it does |
+|---|---|---|
+| `WITH_COHERE_MAIN` | `1` | installs transformers from git main, the only place `cohere_asr_v2` exists. `0` keeps the release, which lists the Cohere Engines but cannot run them |
+| `DEBUG` | `0` | adds pytest, httpx and pyyaml so the suite runs inside the image: `docker compose exec subtitler python -m pytest tests` |
+A GPU that needs no CUDA of its own: the `LD_LIBRARY_PATH` in the image points at the
+`nvidia/cublas/lib` of the wheel, because a torch >= 2.15 one is the wrong soname.
 
 `/api/health` reports `cuda: {ok, reason}`. A GPU that cannot load cuBLAS is
 reported as `cpu`, and a job that hits it falls back to `cpu/int8` and says so in
@@ -275,7 +278,7 @@ number of files in one call and prints the same progress bar as the web UI.
 ## Tests
 
 ```bash
-pip install -r requirements-dev.txt   # pytest + httpx
+pip install pytest httpx pyyaml   # what the suite imports (DEBUG=1 in the image)
 ./tests/run.sh          # pytest + node --test (unit + ffmpeg.wasm integration)
 ./tests/smoke.sh        # docker build + endpoint checks
 SMOKE_TRANSCRIBE=1 ./tests/smoke.sh   # + a real transcription end to end
@@ -301,14 +304,14 @@ re-encodes the video with no text at all.
 | --- | --- |
 | `ffprobe: error while loading shared libraries: libquadmath.so.0` | partial apt install in the image; rebuild with `--no-cache`. `/api/health` reports it under `ffmpeg.error` |
 | `open() got an unexpected keyword argument 'metadata_errors'` | faster-whisper 1.2 needs `12.3 <= av < 19` (av 19 removed the kwarg, faster-whisper has no newer release). Rebuild with `--no-cache`; check with `podman-compose exec subtitler python3 -c "import av,faster_whisper;print(av.__version__, faster_whisper.__version__)"` |
-| `Failed to copy ... No space left on device` in `uv pip install -r requirements-translate.txt` | torch from PyPI is the CUDA build (~6GB unpacked with the nvidia cu13 deps). Build with `--build-arg WITH_GPU=0` for the CPU wheel (~780MB), and prune the build cache/store: the `--mount=type=cache,target=/root/.cache/uv` layer cache lives on the same disk |
+| `Failed to copy ... No space left on device` while installing torch | the CUDA torch is ~6GB unpacked once the `nvidia-*-cu13` deps come with it, and the `--mount=type=cache,target=/root/.cache/uv` layer cache lives on the same disk. Prune it (`podman image prune`, `buildah rm`) and build on a filesystem with room |
 | `WARNING: Invalid HTTP request received` | something is speaking TLS to the plain HTTP port; open `http://127.0.0.1:8765` explicitly, or point your proxy at `proxy_pass http://127.0.0.1:8765;` |
-| `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but the image has no cuBLAS 12. Rebuild with `--build-arg WITH_GPU=1` (default) or mount the host libs; `subtitler info` prints why cuda is off |
+| `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but the image has no cuBLAS 12, which `nvidia-cublas-cu12` in requirements.txt is supposed to provide. Rebuild with `--no-cache`, or mount the host libs; `subtitler info` prints why cuda is off |
 | a job dies at the translation step with `-> 503:` and no body | the container's HTTP_PROXY was aimed at the translator: `NO_PROXY` must list `localhost,127.0.0.1,hy-mt3`. The code ignores the proxy for that call anyway, so this is an image from before the fix — rebuild it |
 | `could not load Qwen/Qwen3-4B-Instruct-2507` or a job stuck at 0% "downloading … weights" | the container has no direct internet: runtime proxy in `docker-compose.override.yml` (see Network and model weights) or pre-download into `~/models/subtitler/hf` |
 | `The task translation has been removed from transformers` | an old image built against `transformers>=4.44`. Rebuild (`docker compose build --no-cache`): the translator is a chat model driven by `subtitler/translate.py`, no `translation` pipeline involved |
 | a fr/zh job dies on `http://hy-mt3:8080 -> ...` | the llama.cpp container is not up, or still loading its 19.5 GB (`docker compose logs hy-mt3` waits for "listening on"); `subtitler info` shows which endpoint the app container is actually asking |
 | the translated text contains `Traduction en français :` or `**` | an old image without the leak guard, or a translator too small for the prompt shape. The cue is retried with no background information since this branch; check `translator=` in `/api/health` |
 | `-m cohere-*` dies on `cohere_asr_v2` (`KeyError`, or `unsupported model type`) | `cohere_asr_v2` is not in a transformers release, and the image installs a release: `uv pip install "transformers[torch,audio] @ git+https://github.com/huggingface/transformers"` (or `pip` in the container) |
-| `ImportError: align_word_timestamps requires the torchaudio library` | torchaudio is missing, or torch and torchaudio are not the same version (its ops are compiled against one torch). Install the pair from one index: `uv pip install --index-url https://download.pytorch.org/whl/cpu torch torchaudio` |
+| `ImportError: align_word_timestamps requires the torchaudio library` | torchaudio is missing, or torch and torchaudio are not the same version (its ops are compiled against one torch). Reinstall the pair together: `uv pip install torch>=2.11,\'<2.12\' torchaudio>=2.11,\'<2.12\'` |
 | the transcript is missing syllables, or a Cue is a single letter | an old image that built cue text from the Aligner's words instead of the Transcript. Only the timings come from the Aligner — a Glossary stops matching when 英伟达 becomes 英达 |

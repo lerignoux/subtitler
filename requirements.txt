@@ -1,9 +1,40 @@
+# One dependency set, and it needs a GPU: there is no CPU-only variant and no
+# optional "translate" extra. faster-whisper, ctranslate2 and torch all want cuBLAS 12
+# at the version ctranslate2 was built against, and PyPI's linux torch IS the CUDA
+# build — the version pair below is the only thing that has to be pinned in step.
+#
+# The image installs this file (Dockerfile), then replaces transformers with git main
+# (--no-deps: that is what keeps main from pulling its own torch over this pair).
+# Removing transformers from here is how that second install ships bare Python with no
+# regex, tokenizers or safetensors.
+
+# --- STT -------------------------------------------------------------------------
 faster-whisper>=1.1.0
-# faster-whisper 1.2 calls av.open(..., metadata_errors="ignore") but only
-# declares av>=11. That kwarg landed in av 12.3 and av 19.0.0 removed it (metadata
-# is always utf-8/surrogateescape now), and faster-whisper has had no release
-# since, so the working window is 12.3 <= av < 19.
+# faster-whisper 1.2 calls av.open(..., metadata_errors="ignore") but only declares
+# av>=11. That kwarg landed in av 12.3 and av 19.0.0 removed it (metadata is always
+# utf-8/surrogateescape now), and faster-whisper has had no release since, so the
+# working window is 12.3 <= av < 19.
 av>=12.3,<19
+# ctranslate2 dlopen()s libcublas.so.12 by name: a slim image has nothing providing
+# it, and torch >= 2.15 ships CUDA 13 (libcublas.so.13), so nothing else does either.
+nvidia-cublas-cu12>=12.4,<13
+
+# --- torch, and the pair it has to travel with ------------------------------------
+# torchaudio's ops are compiled against one torch, so the two must be the same
+# version. 2.11 is the newest pair that has a torchaudio build at all (none exists
+# for 2.12+), and the Cohere aligner's word timestamps are a torchaudio op.
+torch>=2.11,<2.12
+torchaudio>=2.11,<2.12
+
+# --- the translator, and the Cohere Transcribe 2 Engines ---------------------------
+# cohere_asr_v2 is on transformers main only as of 5.27, so the image installs main
+# over this release; translate.py works on 4.57 and on 5.x, hence no upper pin.
+transformers>=4.57
+# apply_chat_template renders the model's chat template; transformers does not
+# declare it and fails with "apply_chat_template requires jinja2".
+jinja2>=3.1
+
+# --- the service ------------------------------------------------------------------
 fastapi>=0.115
 uvicorn>=0.30
 python-multipart>=0.0.12

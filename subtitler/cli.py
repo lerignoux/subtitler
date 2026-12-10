@@ -177,9 +177,11 @@ def main(argv: list[str] | None = None) -> int:
             mark = " (default)" if m["model"] == default_model() else ""
             print(f"  {m['model']:<28} {m['engine']:<7} {m['why']}{mark}")
         if not cohere_ready():
-            print("  note: this image was built with WITH_COHERE_MAIN=0, so the cohere "
-                  "Engines above are listed but cannot run: no cohere_asr_v2 in the "
-                  "installed transformers")
+            from .transcribe import transformers_version
+
+            print(f"  note: no cohere_asr_v2 in transformers "
+                  f"{transformers_version()} — the cohere Engines above are "
+                  "listed but cannot run (build the image with WITH_COHERE_MAIN=1)")
         print(f"  weights in: {weights_dir()} (set HF_HOME to move them)")
         print(f"audio languages: {', '.join(AUDIO_LANGS)}")
         print(f"subtitle languages: {', '.join(SUB_LANGS)}")

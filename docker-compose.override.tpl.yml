@@ -13,9 +13,9 @@ services:
         - HTTP_PROXY=http://192.168.2.3:6665
         - HTTPS_PROXY=http://192.168.2.3:6665
         - UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple
-        # GPU STT: pulls cuBLAS 12 into the image (~600MB wheel). Set to 0 for a
-        # slim CPU-only image.
-        - WITH_GPU=1
+        # DEBUG=1 adds pytest, httpx and pyyaml to the image so the suite can run
+        # inside it (compose exec subtitler python -m pytest tests).
+        - DEBUG=0
         # The Cohere Transcribe 2 Engines are built in by default (transformers from
         # git main, where cohere_asr_v2 lives). Set to 0 for the release build, which
         # lists those Engines but can only run whisper.
@@ -42,7 +42,7 @@ services:
       # python-only edits on a branch: skip the rebuild (~5 min), restart the
       # container instead. Uncomment during development, leave it off for releases.
       # - ./subtitler:/app/subtitler/subtitler:ro
-      # cheaper alternative to WITH_GPU=1 when the host already has CUDA 12:
+      # cheaper than the nvidia-cublas-cu12 wheel when the host already has CUDA 12:
       # - /usr/lib/x86_64-linux-gnu/libcublas.so.12:/usr/lib/x86_64-linux-gnu/libcublas.so.12:ro
       # - /usr/lib/x86_64-linux-gnu/libcublasLt.so.12:/usr/lib/x86_64-linux-gnu/libcublasLt.so.12:ro
     # podman >= 4.1 reads this as --device nvidia.com/gpu=all

@@ -97,7 +97,7 @@ def test_cuda_status_needs_both_the_driver_and_cublas(monkeypatch):
 
     ok, reason = cuda_status()
     assert ok is False
-    assert "libcublas.so.12" in reason and "WITH_GPU=1" in reason
+    assert "libcublas.so.12" in reason and "nvidia-cublas-cu12" in reason
 
 
 def test_cuda_status_ok_when_a_gpu_and_libs_are_there(monkeypatch):

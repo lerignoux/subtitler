@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
-# Install subtitler: ffmpeg + fonts + python venv + deps.
-#   ./install.sh            # STT only (fr/zh/en subtitles when audio is fr/zh/en)
-#   ./install.sh --translate# also install NLLB translation (fr<->zh<->en, ja/es -> fr/zh/en)
+# Install subtitler: ffmpeg + fonts + python venv + deps. One dependency list, and it
+# needs a GPU: a CPU whisper is not accurate enough for the languages here.
 set -euo pipefail
-
-WITH_TRANSLATE=0
-[[ "${1:-}" == "--translate" ]] && WITH_TRANSLATE=1
 
 SUDO=""
 if [[ $EUID -ne 0 ]] && command -v sudo >/dev/null; then SUDO="sudo"; fi
@@ -28,14 +24,11 @@ python3 -m venv .venv
 python3 -m pip install -q --upgrade pip
 
 echo "==> subtitler"
-if [[ $WITH_TRANSLATE == 1 ]]; then
-  pip install -e ".[translate]"
-else
-  pip install -e .
-fi
+pip install -r requirements.txt
+pip install -e .
 
 echo "==> GPU check"
-if command -v nvidia-smi >/dev/null; then nvidia-smi -L || true; else echo "no nvidia-smi (will fall back to CPU/int8)"; fi
+if command -v nvidia-smi >/dev/null; then nvidia-smi -L || true; else echo "no nvidia-smi: this project needs a GPU"; fi
 
 echo "==> ffmpeg.wasm (browser side)"
 ./tools/fetch_wasm.sh

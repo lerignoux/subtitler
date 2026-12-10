@@ -171,14 +171,16 @@ def default_model() -> str:
 
 
 def transformers_version() -> str:
-    """Reported by the cohere readiness error: 'transformers 5.27.0' says the image
-    has a release, which is a build problem; anything else is a different story."""
+    """What the cohere readiness error and `subtitler info` report, because the two
+    failures look alike and mean different things: a version says which transformers
+    is installed, an import error says it is there but broken (an image that installed
+    it with --no-deps has no regex, tokenizers or safetensors)."""
     try:
         import transformers
 
         return getattr(transformers, "__version__", "unknown")
-    except Exception:
-        return "not installed"
+    except Exception as e:
+        return f"{e} (installed but not importable)"
 
 
 def load_cohere(model_size: str, device: str | None = None, compute_type: str | None = None):
@@ -197,8 +199,8 @@ def load_cohere(model_size: str, device: str | None = None, compute_type: str | 
         from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
     except ImportError as e:
         raise RuntimeError(
-            f"the {model_size} STT model is a transformers model: install the translate "
-            "profile (requirements-translate.txt, torch from the CPU index) and "
+            f"the {model_size} STT model is a transformers model: pip install -r "
+            "requirements.txt (torch, torchaudio, transformers) and, on a host venv, "
             "transformers from git main, which is where cohere_asr_v2 lives"
         ) from e
 

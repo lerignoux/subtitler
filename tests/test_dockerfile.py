@@ -14,31 +14,33 @@ def test_ld_library_path_points_at_the_nvidia_wheel_not_torch():
     assert "torch/lib" not in DOCKERFILE, "torch >= 2.15 ships libcublas.so.13, the wrong soname"
 
 
-def test_gpu_requirements_are_installed_behind_a_build_arg():
-    assert "COPY requirements.txt requirements-gpu.txt" in DOCKERFILE
-    assert "ARG WITH_GPU=1" in DOCKERFILE
-    assert "uv pip install -r requirements-gpu.txt" in DOCKERFILE
+def test_the_dependency_set_is_one_file_and_a_gpu_is_not_optional():
+    """There used to be a CPU variant of the whole dependency chain (a second
+    requirements file, a WITH_GPU=0 build that pulled torch from the CPU index). It is
+    gone: a CPU whisper is not accurate enough for the languages this project exists
+    for, and three requirement files is how an image ends up missing one of them."""
+    assert "COPY requirements.txt pyproject.toml" in DOCKERFILE
+    assert "uv pip install -r requirements.txt" in DOCKERFILE
+    assert "download.pytorch.org/whl/cpu" not in DOCKERFILE, "no CPU torch any more"
+    assert "requirements-gpu.txt" not in DOCKERFILE
+    assert "requirements-translate.txt" not in DOCKERFILE
 
 
-def test_translate_build_arg_is_still_there():
-    assert "ARG WITH_TRANSLATE=1" in DOCKERFILE
-
-
-def test_a_gpu_free_build_does_not_pull_the_cuda_torch():
-    """PyPI's linux torch is the CUDA build: ~6GB unpacked once the nvidia cu13 deps
-    come with it, which filled the disk of a 4GB-free machine mid-build ("Failed to
-    copy ... No space left on device"). WITH_GPU=0 means no GPU, so torch comes from
-    the CPU index (~780MB)."""
-    assert "https://download.pytorch.org/whl/cpu" in DOCKERFILE
-    assert "torch torchaudio" in DOCKERFILE, "the Cohere aligner needs torchaudio too"
-    assert DOCKERFILE.count("requirements-translate.txt") >= 2, \
-        "the CPU build must still install transformers and jinja2"
+def test_the_test_deps_are_a_build_arg_not_a_requirements_file():
+    """DEBUG=1 puts pytest, httpx and pyyaml in the image so the suite runs inside it
+    (podman compose exec subtitler python -m pytest tests). pyyaml is not optional:
+    the tests read docker-compose.yml."""
+    assert "ARG DEBUG=0" in DOCKERFILE
+    block = DOCKERFILE.split('if [ "$DEBUG" = "1" ]; then')[1].split("fi")[0]
+    for dep in ("pytest", "httpx", "pyyaml"):
+        assert dep in block, f"the suite imports {dep}"
+    assert not (ROOT / "requirements-dev.txt").exists(), "one file, or DEBUG in the image"
 
 
 def test_torch_and_torchaudio_are_pinned_to_the_same_version():
     """torchaudio compiles against one torch; and it stopped having releases past 2.11,
     so torch must not float past it either ("A matching torchaudio was never built")."""
-    reqs = (ROOT / "requirements-translate.txt").read_text()
+    reqs = (ROOT / "requirements.txt").read_text()
     pins = dict(re.findall(r"^(torch|torchaudio)>=(\d+\.\d+),<", reqs, re.M))
     assert set(pins) == {"torch", "torchaudio"}, "both must be pinned"
     assert pins["torch"] == pins["torchaudio"], "a mismatched pair fails to load the ops"
@@ -48,7 +50,7 @@ def test_transformers_is_installed_with_its_dependencies_somewhere_first():
     """--no-deps on the git-main install is only safe because a release transformers
     already pulled regex/tokenizers/safetensors. Without that line the git install
     ships bare Python and the first import dies on "No module named 'regex'"."""
-    req = (ROOT / "requirements-translate.txt").read_text()
+    req = (ROOT / "requirements.txt").read_text()
     assert "transformers>=" in req, "the deps of transformers come from a release install"
 
 

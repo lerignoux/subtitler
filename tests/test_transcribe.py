@@ -122,7 +122,7 @@ def test_requirements_pin_av_inside_the_faster_whisper_window():
 
 def test_requirements_pin_cublas_to_the_cuda_line_ctranslate2_loads():
     """ctranslate2 dlopen()s libcublas.so.12 by name, torch no longer ships it."""
-    pin = re.search(r"^nvidia-cublas-cu12>=(\d+)", (ROOT / "requirements-gpu.txt").read_text(), re.M)
+    pin = re.search(r"^nvidia-cublas-cu12>=(\d+)", (ROOT / "requirements.txt").read_text(), re.M)
     assert pin, "GPU STT needs cuBLAS 12 installed on purpose"
     assert pin.group(1) == "12"
 

@@ -139,19 +139,26 @@ _COHERE_READY: bool | None = None
 
 def cohere_ready() -> bool:
     """Can this install load the Cohere STT models? Asked once per process, because
-    it imports transformers."""
+    it imports transformers.
+
+    The model has to be *registered*, not merely present as a module: a transformers
+    that has the file but no entry in MODEL_MAPPING_NAMES cannot `from_pretrained` it.
+    MODEL_MAPPING_NAMES is keyed by model type and valued by class name — asking its
+    values is how a good install reports False and the picker blames the release.
+    """
     global _COHERE_READY
     if _COHERE_READY is None:
         try:
-            from transformers.models.auto.modeling_auto import MODEL_MAPPING_NAMES
-            _COHERE_READY = _COHERE_TYPE in MODEL_MAPPING_NAMES.values()
-        except Exception:  # no transformers at all, or an old one without the mapping
-            try:
-                import importlib.util
-                _COHERE_READY = importlib.util.find_spec(
-                    f"transformers.models.{_COHERE_TYPE}") is not None
-            except Exception:
+            import importlib.util
+
+            if importlib.util.find_spec(f"transformers.models.{_COHERE_TYPE}") is None:
                 _COHERE_READY = False
+            else:
+                from transformers.models.auto.modeling_auto import MODEL_MAPPING_NAMES
+
+                _COHERE_READY = _COHERE_TYPE in MODEL_MAPPING_NAMES
+        except Exception:  # no transformers at all, or one too old to have the mapping
+            _COHERE_READY = False
     return _COHERE_READY
 
 
@@ -163,15 +170,27 @@ def default_model() -> str:
     return next(iter(COHERE_MODELS)) if cohere_ready() else DEFAULT_MODEL
 
 
+def transformers_version() -> str:
+    """Reported by the cohere readiness error: 'transformers 5.27.0' says the image
+    has a release, which is a build problem; anything else is a different story."""
+    try:
+        import transformers
+
+        return getattr(transformers, "__version__", "unknown")
+    except Exception:
+        return "not installed"
+
+
 def load_cohere(model_size: str, device: str | None = None, compute_type: str | None = None):
     """Return (model, processor, device, dtype_note). CPU by default: the nano runs
     87s of audio in under 30s on 8 cores, and the GPU is Whisper's to use."""
     if not cohere_ready():
         raise RuntimeError(
-            f"the {model_size} STT model is not in this transformers release: "
-            "cohere_asr_v2 lives on transformers main — uv pip install "
-            "'transformers[torch,audio] @ git+https://github.com/huggingface/transformers', "
-            "or build the image with --build-arg WITH_COHERE_MAIN=1"
+            f"the {model_size} STT model is not in transformers {transformers_version()}: "
+            "cohere_asr_v2 lives on transformers main — the image builds it with "
+            "WITH_COHERE_MAIN (on by default; rebuild with --no-cache), and on a host "
+            "venv it is uv pip install --no-deps 'transformers @ "
+            "git+https://github.com/huggingface/transformers'"
         )
     try:
         import torch

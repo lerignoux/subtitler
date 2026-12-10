@@ -254,3 +254,31 @@ def test_a_missing_cohere_backend_names_the_install_it_needs(monkeypatch):
         transcribe.load_cohere("cohere-transcribe-2.0-nano")
     assert "git+https://github.com/huggingface/transformers" in str(exc.value)
     assert "WITH_COHERE_MAIN" in str(exc.value)
+
+
+def test_readiness_reads_the_mapping_key_not_its_class_names(monkeypatch):
+    """MODEL_MAPPING_NAMES is keyed by model type and valued by class name. Asking
+    its values made a correct transformers-main install look like a release one, so
+    the picker blamed the release for a bug in the check — and told the user to
+    rebuild an image that was already right."""
+    import importlib.util
+    import sys
+    import types
+
+    mapping = types.ModuleType("transformers.models.auto.modeling_auto")
+    mapping.MODEL_MAPPING_NAMES = {
+        "cohere_asr_v2": "CohereAsrV2ForConditionalGeneration",
+        "whisper": "WhisperForConditionalGeneration",
+    }
+    for name in ("transformers", "transformers.models", "transformers.models.auto"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    monkeypatch.setitem(sys.modules, "transformers.models.auto.modeling_auto", mapping)
+    monkeypatch.setattr(importlib.util, "find_spec",
+                        lambda name, *a: object() if name.endswith("cohere_asr_v2") else None)
+
+    monkeypatch.setattr(transcribe, "_COHERE_READY", None)
+    assert transcribe.cohere_ready() is True
+
+    del mapping.MODEL_MAPPING_NAMES["cohere_asr_v2"]      # a release build
+    monkeypatch.setattr(transcribe, "_COHERE_READY", None)
+    assert transcribe.cohere_ready() is False

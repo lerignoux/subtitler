@@ -2,6 +2,10 @@
 #   cp docker-compose.override.tpl.yml docker-compose.override.yml
 # Host paths (the models dir) live in .env, next to this file: cp .env.tpl .env
 #
+# Rebuilding is build *and* recreate: compose leaves a running container alone, so the
+# image you just built is not the image that runs until you say
+#   docker compose up -d --force-recreate
+#
 # Two proxies, and they are not the same thing:
 #   build args   -> used while the image is built (apt, pip, tools/fetch_wasm.sh)
 #   environment  -> used by the running container, which downloads the whisper and

@@ -74,6 +74,25 @@ podman-compose up --build -d      # or: COMPOSE="podman-compose" ./tests/smoke.s
 - `docker-compose.override.yml` is local (gitignored): copy `docker-compose.override.tpl.yml`
   for the build proxy, the NVIDIA GPU block and the host model cache.
 
+## After changing the code
+
+```bash
+docker compose build --no-cache subtitler
+docker compose up -d --force-recreate
+```
+
+Compose leaves a running container alone, so a rebuilt image is not the image being
+run until the container is recreated. The error text that results reads like a torch
+bug (`Input type (float) and bias type (c10::BFloat16)`), so the container says which
+code it is running:
+
+```bash
+docker compose exec subtitler grep -c "next(model.parameters" /app/subtitler/transcribe.py
+```
+
+One means the running image has the current device handling. Zero or "no such file"
+means you are debugging an image you already fixed.
+
 ## Serving the translator (Hy-MT3)
 
 `docker-compose.yml` starts both services: the app, and `hy-mt3` (llama.cpp
@@ -333,6 +352,7 @@ re-encodes the video with no text at all.
 | `ffprobe: error while loading shared libraries: libquadmath.so.0` | partial apt install in the image; rebuild with `--no-cache`. `/api/health` reports it under `ffmpeg.error` |
 | `open() got an unexpected keyword argument 'metadata_errors'` | faster-whisper 1.2 needs `12.3 <= av < 19` (av 19 removed the kwarg, faster-whisper has no newer release). Rebuild with `--no-cache`; check with `podman-compose exec subtitler python3 -c "import av,faster_whisper;print(av.__version__, faster_whisper.__version__)"` |
 | `Failed to copy ... No space left on device` while installing torch | the CUDA torch is ~6GB unpacked once the `nvidia-*-cu13` deps come with it, and the `--mount=type=cache,target=/root/.cache/uv` layer cache lives on the same disk. Prune it (`podman image prune`, `buildah rm`) and build on a filesystem with room |
+| `Input type (float) and bias type (c10::BFloat16)`, or a device note naming the same GPU twice | the running container predates the device and dtype fixes: grep the container as above, then `up -d --force-recreate` |
 | `WARNING: Invalid HTTP request received` | something is speaking TLS to the plain HTTP port; open `http://127.0.0.1:8765` explicitly, or point your proxy at `proxy_pass http://127.0.0.1:8765;` |
 | `load_audio requires soundfile and soxr, which were not found` | the image predates those two being in requirements.txt — `transformers` does not declare them. Rebuild; `subtitler info` prints an `stt deps:` line naming every one |
 | `Could not load this library: .../torchaudio/lib/libtorchaudio.so` | torch and torchaudio are not the same build. `subtitler info` prints an `stt deps:` line naming it. Rebuild: the Dockerfile installs the pair from one index (`TORCH_INDEX`) |

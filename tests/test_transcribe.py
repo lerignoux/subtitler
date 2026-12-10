@@ -408,3 +408,46 @@ def test_an_image_that_cannot_move_its_weights_says_so_instead_of_blaming_torch(
     assert "cpu" in msg and "cuda" in msg, "names both devices"
     assert "rebuild" in msg, "and what to do about it"
 
+
+
+def test_punctuation_closes_where_the_word_before_it_closed():
+    """Otherwise 月份。 stretches to the next aligned 啊 at 9.12 and the cue hangs a
+    second and a half past the word it is about."""
+    spans = transcribe.char_timings(
+        "月份。啊", [{"text": "月", "timestamp": (7.36, 7.6)},
+                    {"text": "份", "timestamp": (7.6, 7.84)},
+                    {"text": "啊", "timestamp": (9.12, 9.28)}])
+    assert [(c, round(s, 2), round(e, 2)) for c, _, s, e in spans] == [
+        (0, 7.36, 7.6), (1, 7.6, 7.84), (2, 7.84, 7.84), (3, 9.12, 9.28)]
+
+
+COHERE_CHUNKS = [
+    {"text": "给", "timestamp": (0.0, 0.24)}, {"text": "他", "timestamp": (0.24, 0.4)},
+    {"text": "给", "timestamp": (1.84, 2.0)}, {"text": "谁", "timestamp": (2.0, 2.48)},
+    {"text": "啊", "timestamp": (5.52, 5.84)}, {"text": "这", "timestamp": (6.08, 6.24)},
+    {"text": "里", "timestamp": (6.24, 6.32)}, {"text": "有", "timestamp": (6.32, 6.56)},
+    {"text": "一个", "timestamp": (6.56, 6.72)}, {"text": "月", "timestamp": (7.36, 7.6)},
+    {"text": "份", "timestamp": (7.6, 7.84)},
+]
+COHERE_TEXT = "给他冒晶。给谁?圣诞树啊,这里有一个月份。"
+
+
+def test_cohere_cues_never_share_the_screen():
+    """Straight off a real CPU run: the aligner timed 给 who and skipped 圣诞树, and the
+    skipped characters took over 2.00->2.48, so two cues asked for the same second."""
+    cues = transcribe.cues_from_alignment(COHERE_TEXT, COHERE_CHUNKS)
+    for before, after in zip(cues, cues[1:]):
+        assert before.end <= after.start, f"{before} overlaps {after}"
+        assert 0 <= before.start <= before.end
+
+
+def test_characters_the_aligner_skipped_sit_between_their_neighbours():
+    """Inheriting the previous word's window is what made the overlap: a character no
+    chunk matched belongs to the gap between the timed ones, and a run of them gets
+    that gap spread across it."""
+    spans = transcribe.char_timings("给他冒晶。给谁", COHERE_CHUNKS[:4])
+    assert [(c, round(s, 2), round(e, 2)) for c, _, s, e in spans] == [
+        (0, 0.0, 0.24), (1, 0.24, 0.4),                       # 给 他 are timed
+        (2, 0.4, 0.88), (3, 0.88, 1.36), (4, 1.36, 1.84),      # 冒 晶 。 across the gap
+        (5, 1.84, 2.0), (6, 2.0, 2.48),                       # 给 谁 are timed again
+    ]

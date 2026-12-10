@@ -355,13 +355,39 @@ def char_timings(text: str, chunks: list[dict]) -> list[tuple[int, int, float, f
             when[i] = stamp
         pos = start + len(word)
 
-    spans, last = [], None
-    for i, stamp in enumerate(when):
-        if stamp is None:
-            stamp = last or (0.0, 0.0)
-        last = stamp
-        spans.append((i, i + 1, stamp[0], stamp[1]))
-    return spans
+    # A character no chunk matched sits in the gap between its timed neighbours. It
+    # used to inherit the previous word's window whole, which is how two cues came to
+    # share seconds: an unaligned 圣诞树 next to an aligned 谁 took over 2.00->2.48 and
+    # showed up beside it.
+    # A character no chunk matched sits in the gap between its timed neighbours. It
+    # used to inherit the previous word's window whole, which is how two cues came to
+    # share seconds: an unaligned 圣诞树 next to an aligned 谁 took over 2.00->2.48 and
+    # showed up beside it. A run of them gets the gap spread across it instead.
+    stamps: list[tuple[float, float]] = [None] * len(when)   # type: ignore[assignment]
+    prev_end, i = 0.0, 0
+    while i < len(when):
+        if when[i] is not None:
+            stamps[i] = when[i]
+            prev_end = when[i][1]
+            i += 1
+            continue
+        # punctuation is not a word: it closes where the word before it closed, rather
+        # than drifting towards the next one
+        if not text[i].isalnum():
+            stamps[i] = (prev_end, prev_end)
+            i += 1
+            continue
+        j = i
+        while j < len(when) and when[j] is None:
+            j += 1
+        following = next((when[k] for k in range(j, len(when)) if when[k]), None)
+        end = following[0] if following else prev_end + 0.4 * (j - i)
+        step = max((end - prev_end) / (j - i), 0.4) if following else 0.4
+        for k in range(i, j):
+            stamps[k] = (prev_end + step * (k - i), prev_end + step * (k - i + 1))
+        prev_end = stamps[j - 1][1]
+        i = j
+    return [(i, i + 1, s[0], s[1]) for i, s in enumerate(stamps)]
 
 
 def cues_from_alignment(text: str, chunks: list[dict]) -> list[Segment]:
@@ -394,7 +420,17 @@ def cues_from_alignment(text: str, chunks: list[dict]) -> list[Segment]:
             started = True
         span[1], span[3] = c1, t1
     close()
-    return merge_fragments(cues)
+    return readable_order(merge_fragments(cues))
+
+
+def readable_order(cues: list[Segment]) -> list[Segment]:
+    """Two cues must never want the same second of the screen. The aligner's timings
+    are monotonic but the characters it skipped are not, so a cue can still be handed a
+    window that runs into the next one: cut the first one short."""
+    for i in range(len(cues) - 1):
+        if cues[i].end > cues[i + 1].start:
+            cues[i] = Segment(cues[i].start, max(cues[i].start, cues[i + 1].start), cues[i].text)
+    return cues
 
 
 def limit_for(text: str) -> int:

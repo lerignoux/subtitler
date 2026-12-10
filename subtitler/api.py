@@ -9,10 +9,14 @@ from __future__ import annotations
 import os
 import time
 import uuid
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import (
+    BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile,
+    WebSocket, WebSocketDisconnect,
+)
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -142,11 +146,11 @@ def _progress_cb(job_id: str):
     return progress
 
 
-@app.get("/api/jobs/{job_id}")
-def job(job_id: str):
+def _snapshot(job_id: str) -> dict:
+    """One job, the same shape over both ways of watching it."""
     entry = JOBS.get(job_id)
     if not entry:
-        raise HTTPException(404, "unknown job")
+        return {}
     out = {k: entry[k] for k in ("status", "progress", "message", "source")}
     out["job_id"] = job_id
     if entry.get("result"):
@@ -156,6 +160,37 @@ def job(job_id: str):
             for fmt in ("srt", "vtt", "json") if fmt in entry["result"]["files"]
         }
     return out
+
+
+@app.get("/api/jobs/{job_id}")
+def job(job_id: str):
+    if job_id not in JOBS:
+        raise HTTPException(404, "unknown job")
+    return _snapshot(job_id)
+
+
+@app.websocket("/ws/jobs/{job_id}")
+async def job_ws(websocket: WebSocket, job_id: str) -> None:
+    """Watch a job the way the browser actually wants to: one connection that answers
+    when the state changes, instead of an HTTP request every 800ms until the job ends.
+
+    The shape of the message is exactly the `GET /api/jobs/{id}` body, so the client
+    falls back to that endpoint (and does, on a proxy that never negotiated the
+    Upgrade: a websocket that cannot connect is an ordinary close)."""
+    await websocket.accept()
+    try:
+        while True:
+            if job_id not in JOBS:
+                await websocket.send_json({"status": "error", "job_id": job_id,
+                                           "message": "unknown job"})
+                return
+            snap = _snapshot(job_id)
+            await websocket.send_json(snap)
+            if snap["status"] in ("done", "error"):
+                return
+            await asyncio.sleep(0.5)
+    except WebSocketDisconnect:
+        pass
 
 
 @app.get("/api/jobs/{job_id}/file/{kind}")

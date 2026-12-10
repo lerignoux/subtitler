@@ -91,7 +91,7 @@ $('#form').addEventListener('submit', async (e) => {
     fd.append('formats', 'srt');
 
     const { job_id } = await (await fetch('/api/transcribe', { method: 'POST', body: fd })).json();
-    const job = await pollJob(job_id);
+    const job = await followJob(job_id);
     render(job);
     await browserStep(job, file);
   } catch (err) {
@@ -108,15 +108,49 @@ function setBusy(busy) {
   $('#go').textContent = busy ? 'Working…' : 'Transcribe';
 }
 
-async function pollJob(id) {
-  for (;;) {
-    const job = await (await fetch(`/api/jobs/${id}`)).json();
-    if (job.status === 'done') return job;
-    if (job.status === 'error') throw new Error(job.message);
-    $('#bar').value = job.progress;
-    $('#jobstatus').textContent = `${job.message} — ${job.progress}%`;
-    await new Promise((r) => setTimeout(r, 800));
-  }
+// Watch a job. The websocket is primary: it answers whenever the state changes, one
+// connection for the whole job. The polling endpoint is the fallback that keeps the
+// page working on an old image or a reverse proxy that never negotiated the Upgrade —
+// and it stops asking the moment the socket has proven it is alive.
+function followJob(id) {
+  return new Promise((resolve, reject) => {
+    let settled = false, socketAlive = false;
+    const settle = (fn, value) => { if (!settled) { settled = true; fn(value); } };
+
+    const show = (job) => {
+      $('#bar').value = job.progress;
+      $('#jobstatus').textContent = `${job.message} — ${job.progress}%`;
+    };
+
+    let ws = null;
+    try {
+      ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/jobs/${id}`);
+    } catch (e) {
+      ws = null;                     // no WebSocket at all: only the poll runs
+    }
+    if (ws) {
+      ws.onmessage = (ev) => {
+        socketAlive = true;
+        const job = JSON.parse(ev.data);
+        if (job.status === 'done') { ws.close(); settle(resolve, job); }
+        else if (job.status === 'error') { ws.close(); settle(reject, new Error(job.message)); }
+        else show(job);
+      };
+      ws.onerror = () => ws.close();
+    }
+
+    (async () => {
+      for (;;) {
+        if (settled || socketAlive) return;
+        const job = await (await fetch(`/api/jobs/${id}`)).json();
+        if (settled || socketAlive) return;
+        if (job.status === 'done') return settle(resolve, job);
+        if (job.status === 'error') return settle(reject, new Error(job.message));
+        show(job);
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    })();
+  });
 }
 
 function render(job) {

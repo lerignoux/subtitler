@@ -242,6 +242,23 @@ HF_HOME=/home/laurent/app/models/huggingface hf download Qwen/Qwen3-4B-Instruct-
 (`huggingface-cli download` on older huggingface_hub). A failed load now names
 the model and points at both fixes.
 
+### Watching a job
+
+A running job is followed over a websocket, `WS /ws/jobs/<id>`: one connection that
+sends the same body as `GET /api/jobs/<id>` every time the state changes, and closes
+when the job reaches done or error. The browser still tries the polling endpoint too,
+and stops the moment the socket proves itself alive — so a page against an old image,
+or a proxy that never negotiated the upgrade, keeps working by polling.
+
+nginx has to be told to let the upgrade through:
+
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+
+Without those lines nothing is broken, just noisier: the UI polls `/api/jobs/<id>`
+every 1.5 s, which is what it used to do (at 800 ms) before the socket existed.
+
 ## Run without Docker
 
 ```bash

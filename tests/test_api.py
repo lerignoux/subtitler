@@ -178,3 +178,33 @@ def test_the_model_picker_names_the_engine_of_each_model():
     assert "stt_models" in js, "the picker reads the list the API builds, not a copy"
     assert "Cohere Transcribe 2" in js and "Whisper" in js, "group by engine"
     assert "optgroup" in js and ".title" in js, "the why shows in the picker"
+
+
+def test_a_job_pushes_its_state_instead_of_being_asked_for(client):
+    """A 20 s job used to cost a request every 800 ms per open page. One websocket
+    carries the same updates, in the same body the GET returns."""
+    api.JOBS["w1"] = {"status": "running", "progress": 10.0, "message": "loading stt",
+                      "source": "x.mov", "result": None}
+    with client.websocket_connect("/ws/jobs/w1") as ws:
+        first = ws.receive_json()
+        assert first["status"] == "running" and first["progress"] == 10.0
+        assert first["job_id"] == "w1", "the client needs to know which job this is"
+
+        api.JOBS["w1"].update(
+            status="done", progress=100.0, message="done",
+            result={"files": {"srt": "x", "vtt": "x", "json": "x"},
+                    "duration": 12.0, "elapsed": 9.0, "language": "fr",
+                    "subtitle_language": "en", "model": "large-v3", "device": "cpu",
+                    "language_probability": 0.99},
+        )
+        second = ws.receive_json()
+        assert second["status"] == "done"
+        assert set(second["download"]) == {"srt", "vtt", "json"}, "the GET's shape"
+
+
+def test_an_unknown_job_over_the_socket_answers_instead_of_hanging(client):
+    """The page reloads into a job id the server forgot (the container restarted): the
+    socket has to say so, or the browser waits on a connection that sends nothing."""
+    with client.websocket_connect("/ws/jobs/never-heard") as ws:
+        msg = ws.receive_json()
+        assert msg["status"] == "error" and "unknown" in msg["message"]

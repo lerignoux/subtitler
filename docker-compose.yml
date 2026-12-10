@@ -34,10 +34,12 @@ services:
       # path written there must be absolute or ~-prefixed — never another machine's
       # /home/<name>, which is how `statfs … no such file or directory` happens.
       - ${SUBTITLER_HF_MODELS_DIR:-~/models/subtitler}/hf:/app/models
-      # the GGUFs the service below serves, at the path mt.py looks in by default
-      # (never name a volume var after an env var above: compose substitutes the
-      # service's own environment first, which would rewrite this mount)
-      - ${SUBTITLER_MT_MODELS_DIR:-~/models/subtitler/hy-mt3}:/app/models/hy-mt3:ro
+      # The GGUFs the service below serves, mounted where mt.py looks by default:
+      # the package dir inside the image (/app/subtitler/models/hy-mt3), not somewhere
+      # invented for the mount. mt.py has no env var here on purpose — the app's own
+      # environment is interpolated into its volumes, so an env-named volume var would
+      # rewrite this very mount.
+      - ${SUBTITLER_MT_MODELS_DIR:-~/models/subtitler/hy-mt3}:/app/subtitler/models/hy-mt3:ro
       - ./jobs:/app/jobs
     restart: unless-stopped
 

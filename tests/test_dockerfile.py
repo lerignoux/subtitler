@@ -75,7 +75,7 @@ def test_the_weights_dir_is_a_variable_in_every_chain():
     and never another machine's home either."""
     base = (ROOT / "docker-compose.yml").read_text()
     assert "${SUBTITLER_HF_MODELS_DIR:-~/models/subtitler}/hf:/app/models" in base
-    assert "${SUBTITLER_MT_MODELS_DIR:-~/models/subtitler/hy-mt3}:/app/models/hy-mt3:ro" in base
+    assert "${SUBTITLER_MT_MODELS_DIR:-~/models/subtitler/hy-mt3}:/app/subtitler/models/hy-mt3:ro" in base
     tpl = (ROOT / ".env.tpl").read_text()
     for var in ("SUBTITLER_HF_MODELS_DIR", "SUBTITLER_MT_MODELS_DIR", "HY_MT3_FILE",
                 "MT_BACKEND", "COMPOSE_PROFILES"):
@@ -112,7 +112,14 @@ def test_no_volume_is_interpolated_from_the_service_environment():
     volumes = "\n".join(app["volumes"])
     overlap = {v for v in re.findall(r"\$\{?(\w+)", volumes) if v in env_keys}
     assert not overlap, f"{overlap} would be replaced by the container path"
-    assert "/app/models/hy-mt3:ro" in volumes, "the GGUFs mount where mt.py looks by default"
+    # mt.py's default is package-relative: wherever the image puts the package, that
+    # is where the GGUFs have to be. Hardcoding a mount path here is how an image that
+    # "has" the weights reports none of them.
+    workdir = [ln.split()[-1] for ln in DOCKERFILE.splitlines() if ln.startswith("WORKDIR ")]
+    assert workdir, "the image installs the package under a known WORKDIR"
+    target = f"{workdir[0]}/models/hy-mt3"
+    assert any(v.endswith(f":{target}:ro") for v in app["volumes"]), \
+        f"the GGUFs must mount at {target}, where mt.py looks by default"
 
 
 def test_override_template_leaves_the_runtime_proxy_active():

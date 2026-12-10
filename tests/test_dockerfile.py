@@ -1,6 +1,7 @@
 """The image and the compose files must be usable out of the box."""
 
 import re
+import shlex
 from pathlib import Path
 
 import yaml
@@ -85,6 +86,34 @@ def test_the_build_proves_the_audio_decoders_load():
     same class of bug as a missing aligner, so the probe imports them too."""
     assert "import torch, torchaudio, soundfile, soxr" in DOCKERFILE, "the decoders, at build time"
     assert "m.version('soxr')" in DOCKERFILE, "and names their versions in the log"
+
+
+def test_every_run_instruction_is_a_command_the_shell_can_parse():
+    """A probe written by editing the Dockerfile from a script is how an unterminated
+    quote ships: the shell answers `Syntax error: ")" unexpected` twenty steps into the
+    build. Joined the way Docker joins them (backslash-newline removed, the next line
+    kept as it is), every RUN must be one shlex-clean command and every `python -c`
+    body must be python that compiles."""
+    raw, instructions, i = DOCKERFILE.splitlines(), [], 0
+    while i < len(raw):
+        if raw[i].strip().startswith("RUN "):
+            cmd = raw[i].strip()[4:]
+            while cmd.rstrip().endswith("\\"):
+                cmd = cmd.rstrip()[:-1] + raw[i + 1]
+                i += 1
+            instructions.append(cmd)
+        i += 1
+    assert len(instructions) > 3, "the image installs what it runs"
+    for cmd in instructions:
+        try:
+            shlex.split(cmd)
+        except ValueError as e:
+            raise AssertionError(f"unclosed quote in RUN: {cmd}") from e
+        for python_c in re.findall(r'python3? -c ("[^"]*")', cmd):
+            try:
+                compile(shlex.split(python_c)[0], "<probe>", "exec")
+            except SyntaxError as e:
+                raise AssertionError(f"python -c would not parse: {python_c}: {e}") from e
 
 
 def test_the_build_proves_torchaudio_loads():

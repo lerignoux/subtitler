@@ -68,8 +68,8 @@ RUN --mount=type=cache,target=/root/.cache/uv uv pip install -r requirements.txt
 
 # What the image used to discover at click time: torchaudio's native library is only
 # dlopened when the aligner runs. A broken environment is worse than a failing build.
-RUN python -c "import importlib.metadata as m; print('torch', m.version('torch'), '| torchaudio', m.version('torchaudio'))" && \
-    python -c "import torch, torchaudio; from torchaudio.functional import forced_align, merge_tokens; print('aligner: torch', torch.__version__, '+ torchaudio', torchaudio.__version__)"
+RUN python -c "import importlib.metadata as m; print('torch', m.version('torch'), '| torchaudio', m.version('torchaudio'), '| soundfile', m.version('soundfile'), '| soxr', m.version('soxr'))" && \
+    python -c "import torch, torchaudio, soundfile, soxr; from torchaudio.functional import forced_align, merge_tokens; print('stt deps: torch', torch.__version__, '+ torchaudio', torchaudio.__version__, '+ the aligner and both decoders load")
 RUN --mount=type=cache,target=/root/.cache/uv if [ "$WITH_COHERE_MAIN" = "1" ]; then \\
       apt-get update && apt-get install -y --no-install-recommends git ca-certificates; \
       uv pip install --no-deps "transformers @ git+https://github.com/huggingface/transformers"; \

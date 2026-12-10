@@ -170,21 +170,34 @@ def default_model() -> str:
     return next(iter(COHERE_MODELS)) if cohere_ready() else DEFAULT_MODEL
 
 
-def aligner_status() -> tuple[bool, str]:
-    """(ok, version or why not) for the torchaudio op the Cohere Engines' word
-    timestamps are made of.
+def stt_backend_status() -> tuple[bool, str]:
+    """(ok, one-line version list or why not) for what a job needs beyond python:
 
-    Asked before a multi-GB model is loaded, because a torchaudio built for a
-    different CUDA line than the torch beside it fails here, not at the first cue:
-    "Could not load this library: .../torchaudio/lib/libtorchaudio.so".
+    * torchaudio's native library, which the Cohere word timestamps are made of. It is
+      dlopened only when the aligner runs, so a torchaudio built for a different CUDA
+      line than its torch fails there, not here, and that is the one failure worth
+      naming — "Could not load this library: .../libtorchaudio.so".
+    * soundfile and soxr, which decode the audio file itself. transformers does not
+      declare them and says "pip install transformers[audio]" — an extra that would
+      pull an unpinned torchaudio and undo the exact pair pin above.
     """
+    versions: list[str] = []
     try:
         import torchaudio
-        from torchaudio.functional import forced_align, merge_tokens
-
-        return True, getattr(torchaudio, "__version__", "?")
+        from torchaudio.functional import forced_align, merge_tokens  # noqa: F401
+        versions.append(f"torchaudio {getattr(torchaudio, '__version__', '?')}")
     except Exception as e:
-        return False, f"{type(e).__name__}: {e}"
+        return False, f"torchaudio: {type(e).__name__}: {e}"
+    for mod, name in (("soundfile", "soundfile"), ("soxr", "soxr")):
+        try:
+            m = __import__(mod)
+            versions.append(f"{name} {getattr(m, '__version__', '?')}")
+        except Exception as e:
+            return False, (f"{mod}: {type(e).__name__}: {e} — the audio file has to be "
+                           "decoded by these; the image installs them from "
+                           "requirements.txt (not `transformers[audio]`, which would "
+                           "replace the pinned torchaudio))")
+    return True, ", ".join(versions)
 
 
 def transformers_version() -> str:
@@ -211,13 +224,13 @@ def load_cohere(model_size: str, device: str | None = None, compute_type: str | 
             "venv it is uv pip install --no-deps 'transformers @ "
             "git+https://github.com/huggingface/transformers'"
         )
-    ok, why = aligner_status()
+    ok, why = stt_backend_status()
     if not ok:
         raise RuntimeError(
-            f"the {model_size} Engine needs torchaudio for word timestamps: {why}. "
-            "torch and torchaudio must be the same version and come from one index "
-            "(the image sets TORCH_INDEX for exactly that); `subtitler info` prints "
-            "the aligner status"
+            f"the {model_size} Engine cannot run here: {why}. torch and torchaudio "
+            "must be the same version and come from one index (the image sets "
+            "TORCH_INDEX/TORCH_VERSION for that); `subtitler info` prints the same "
+            "answer"
         )
 
     try:

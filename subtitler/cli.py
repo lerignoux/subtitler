@@ -176,11 +176,10 @@ def main(argv: list[str] | None = None) -> int:
         for m in stt_models():
             mark = " (default)" if m["model"] == default_model() else ""
             print(f"  {m['model']:<28} {m['engine']:<7} {m['why']}{mark}")
-        if cohere_ready():
-            from .transcribe import aligner_status
+        from .transcribe import stt_backend_status
 
-            ok, why = aligner_status()
-            print(f"  aligner: torchaudio {why}" if ok else f"  aligner: {why}")
+        ok, why = stt_backend_status()
+        print(f"  stt deps: {why}" if ok else f"  stt deps: {why}")
         if not cohere_ready():
             from .transcribe import transformers_version
 

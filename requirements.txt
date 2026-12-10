@@ -36,6 +36,16 @@ nvidia-cublas-cu12>=12.4,<13
 torch==2.11.0
 torchaudio==2.11.0
 
+# --- decoding the audio the Engines are given -------------------------------------
+# The pipeline hands transformers a file path, and `load_audio` (used by
+# `apply_transcription_request`) decodes it with these two. Neither is declared by
+# transformers, and `transformers` does not say which extra they are in; soxr also
+# needs libsndfile at runtime, hence the apt line in the image.
+# Not `transformers[audio]`: that extra pulls an unpinned torchaudio over the exact
+# pair above, which is how the aligner breaks.
+soundfile>=0.12
+soxr>=0.5
+
 # --- the translator, and the Cohere Transcribe 2 Engines ---------------------------
 # cohere_asr_v2 is on transformers main only as of 5.27, so the image installs main
 # over this release; translate.py works on 4.57 and on 5.x, hence no upper pin.

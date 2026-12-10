@@ -80,6 +80,13 @@ def test_the_build_names_the_versions_before_it_asks_for_the_ops():
     assert "m.version('torch')" in DOCKERFILE and "m.version('torchaudio')" in DOCKERFILE
 
 
+def test_the_build_proves_the_audio_decoders_load():
+    """soundfile and soxr are what decode the file a job is given; a missing one is the
+    same class of bug as a missing aligner, so the probe imports them too."""
+    assert "import torch, torchaudio, soundfile, soxr" in DOCKERFILE, "the decoders, at build time"
+    assert "m.version('soxr')" in DOCKERFILE, "and names their versions in the log"
+
+
 def test_the_build_proves_torchaudio_loads():
     """libtorchaudio.so is dlopened when the aligner runs, not at import. The build
     asks for the symbols the Cohere processor imports instead of finding out later."""

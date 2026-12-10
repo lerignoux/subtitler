@@ -120,6 +120,21 @@ def test_requirements_pin_av_inside_the_faster_whisper_window():
     assert tuple(int(x) for x in pin.group(2).split(".")) <= (19,)
 
 
+def test_requirements_declare_the_audio_decoders_transformers_does_not():
+    """`load_audio` (used by apply_transcription_request) needs soundfile and soxr and
+    does not declare them, then says "pip install transformers[audio]" — an extra that
+    pulls an unpinned torchaudio straight over the exact pair above, i.e. the aligner
+    breakage again. Declare the two: both ship manylinux wheels, soundfile bundles
+    libsndfile, so an image needs no apt and no compiler for them.
+    """
+    deps = [ln.strip() for ln in (ROOT / "requirements.txt").read_text().splitlines()
+            if ln.strip() and not ln.strip().startswith("#")]
+    assert any(d.startswith("soundfile") for d in deps)
+    assert any(d.startswith("soxr") for d in deps)
+    assert not any("transformers[" in d for d in deps), \
+        "an extra replaces the exact torchaudio pin"
+
+
 def test_requirements_pin_cublas_to_the_cuda_line_ctranslate2_loads():
     """ctranslate2 dlopen()s libcublas.so.12 by name, torch no longer ships it."""
     pin = re.search(r"^nvidia-cublas-cu12>=(\d+)", (ROOT / "requirements.txt").read_text(), re.M)
@@ -256,23 +271,25 @@ def test_a_missing_cohere_backend_names_the_install_it_needs(monkeypatch):
     assert "WITH_COHERE_MAIN" in str(exc.value)
 
 
-def test_the_aligner_is_asked_before_the_model_is_loaded(monkeypatch):
+def test_the_backend_is_asked_before_the_model_is_loaded(monkeypatch):
     """The Cohere Engines' word timestamps are a torchaudio op, and its native library
     only fails to load when it is called — after several GB of weights went into RAM.
     The guard runs first, and `subtitler info` prints the same answer."""
     monkeypatch.setattr(transcribe, "_COHERE_READY", True)
-    monkeypatch.setattr(transcribe, "aligner_status", lambda: (False, "OSError: libtorchaudio.so"))
+    monkeypatch.setattr(transcribe, "stt_backend_status",
+                        lambda: (False, "OSError: libtorchaudio.so"))
     with pytest.raises(RuntimeError) as exc:
         transcribe.load_cohere("cohere-transcribe-2.0")
     assert "libtorchaudio.so" in str(exc.value)
     assert "TORCH_INDEX" in str(exc.value), "the fix is one index for the pair"
 
 
-def test_the_aligner_answer_is_a_version_or_a_reason():
-    ok, why = transcribe.aligner_status()
+def test_the_backend_answer_names_the_versions_or_the_reason():
+    ok, why = transcribe.stt_backend_status()
     assert isinstance(ok, bool) and why, "a bool, and what to print next to it"
     if ok:
-        assert "." in why, "a version, not a bare module"
+        for name in ("torchaudio", "soundfile", "soxr"):
+            assert name in why, "the version list names what a job needs"
     else:
         assert ":" in why, "an exception type and its message"
 

@@ -172,6 +172,10 @@ Two things to know before using it:
   `undefined symbol: torch_exception_get_what_without_backtrace`. The image also installs
   the pair from one PyTorch index (`TORCH_INDEX`, `cu128`, `TORCH_VERSION`), because
   torchaudio on PyPI declares no torch at all.
+- The audio file itself is decoded by `soundfile` and `soxr`, which transformers does
+  not declare and does not name an extra for. Both are pinned here; do not switch to
+  `transformers[audio]`, whose unpinned torchaudio re-breaks the pair above. Both ship
+  wheels with libsndfile bundled, so the image needs no apt and no compiler for them.
 
 What the served prompt looks like is not a free choice: it is the instruction the
 model was trained on, copied out of its model card. The small sizes (1.8B, and
@@ -313,7 +317,8 @@ re-encodes the video with no text at all.
 | `open() got an unexpected keyword argument 'metadata_errors'` | faster-whisper 1.2 needs `12.3 <= av < 19` (av 19 removed the kwarg, faster-whisper has no newer release). Rebuild with `--no-cache`; check with `podman-compose exec subtitler python3 -c "import av,faster_whisper;print(av.__version__, faster_whisper.__version__)"` |
 | `Failed to copy ... No space left on device` while installing torch | the CUDA torch is ~6GB unpacked once the `nvidia-*-cu13` deps come with it, and the `--mount=type=cache,target=/root/.cache/uv` layer cache lives on the same disk. Prune it (`podman image prune`, `buildah rm`) and build on a filesystem with room |
 | `WARNING: Invalid HTTP request received` | something is speaking TLS to the plain HTTP port; open `http://127.0.0.1:8765` explicitly, or point your proxy at `proxy_pass http://127.0.0.1:8765;` |
-| `Could not load this library: .../torchaudio/lib/libtorchaudio.so` | torch and torchaudio are not the same build. `subtitler info` prints an `aligner:` line naming it. Rebuild: the Dockerfile installs the pair from one index (`TORCH_INDEX`) |
+| `load_audio requires soundfile and soxr, which were not found` | the image predates those two being in requirements.txt — `transformers` does not declare them. Rebuild; `subtitler info` prints an `stt deps:` line naming every one |
+| `Could not load this library: .../torchaudio/lib/libtorchaudio.so` | torch and torchaudio are not the same build. `subtitler info` prints an `stt deps:` line naming it. Rebuild: the Dockerfile installs the pair from one index (`TORCH_INDEX`) |
 | `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but the image has no cuBLAS 12, which `nvidia-cublas-cu12` in requirements.txt is supposed to provide. Rebuild with `--no-cache`, or mount the host libs; `subtitler info` prints why cuda is off |
 | a job dies at the translation step with `-> 503:` and no body | the container's HTTP_PROXY was aimed at the translator: `NO_PROXY` must list `localhost,127.0.0.1,hy-mt3`. The code ignores the proxy for that call anyway, so this is an image from before the fix — rebuild it |
 | `could not load Qwen/Qwen3-4B-Instruct-2507` or a job stuck at 0% "downloading … weights" | the container has no direct internet: runtime proxy in `docker-compose.override.yml` (see Network and model weights) or pre-download into `~/models/subtitler/hf` |

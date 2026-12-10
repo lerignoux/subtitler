@@ -37,13 +37,28 @@ def test_the_test_deps_are_a_build_arg_not_a_requirements_file():
     assert not (ROOT / "requirements-dev.txt").exists(), "one file, or DEBUG in the image"
 
 
-def test_torch_and_torchaudio_are_pinned_to_the_same_version():
-    """torchaudio compiles against one torch; and it stopped having releases past 2.11,
-    so torch must not float past it either ("A matching torchaudio was never built")."""
+def test_torch_and_torchaudio_are_pinned_to_the_same_exact_version():
+    """torchaudio compiles its ops against one torch, and PyPI's torchaudio 2.11.1 is
+    not a patch of 2.11.0: it is built against a torch that was never published to
+    PyPI. A range pin happily picks it next to torch 2.11.0, and then the Cohere word
+    aligner dies at dlopen with 'undefined symbol: torch_exception_get_what_without_backtrace'.
+    Exact pins, identical for both, are the only thing that cannot do that."""
     reqs = (ROOT / "requirements.txt").read_text()
-    pins = dict(re.findall(r"^(torch|torchaudio)>=(\d+\.\d+),<", reqs, re.M))
+    pins = dict(re.findall(r"^(torch|torchaudio)==([\w.+)\]]*)$", reqs, re.M))
     assert set(pins) == {"torch", "torchaudio"}, "both must be pinned"
     assert pins["torch"] == pins["torchaudio"], "a mismatched pair fails to load the ops"
+    assert pins["torch"][0].isdigit() and "." in pins["torch"], "an exact version, not a range"
+
+
+def test_the_image_installs_the_same_pair_the_requirements_declare():
+    """Two sources for the pair's version is how they drift: the ARG must be the pin
+    requirements.txt names, or the index install and the file disagree."""
+    arg = re.search(r"^ARG TORCH_VERSION=(\S+)$", DOCKERFILE, re.M)
+    assert arg, "the image installs the pair by version"
+    reqs = (ROOT / "requirements.txt").read_text()
+    pins = dict(re.findall(r"^(torch|torchaudio)==([\w.+)]+)$", reqs, re.M))
+    assert arg.group(1) == pins["torch"] == pins["torchaudio"], \
+        f"TORCH_VERSION={arg.group(1)} vs requirements {pins}"
 
 
 def test_the_torch_pair_is_installed_from_one_index():
@@ -54,8 +69,15 @@ def test_the_torch_pair_is_installed_from_one_index():
     assert "ARG TORCH_INDEX=" in DOCKERFILE
     pair = [ln for ln in DOCKERFILE.splitlines() if "--index-url ${TORCH_INDEX}" in ln]
     assert pair, "torch and torchaudio must be installed from one index"
-    assert "torch==" in pair[0] and "torchaudio==" in pair[0], "the pair, in one command"
+    assert "torch==${TORCH_VERSION}" in pair[0] and "torchaudio==${TORCH_VERSION}" in pair[0], \
+        "the pair, in one command, at the same version"
     assert "/whl/cu1" in DOCKERFILE, "a CUDA line: this project has no CPU build"
+
+
+def test_the_build_names_the_versions_before_it_asks_for_the_ops():
+    """A failing probe should say what it installed. importlib.metadata does not
+    dlopen, so it still prints when libtorchaudio.so is the broken thing."""
+    assert "m.version('torch')" in DOCKERFILE and "m.version('torchaudio')" in DOCKERFILE
 
 
 def test_the_build_proves_torchaudio_loads():

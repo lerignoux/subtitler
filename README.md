@@ -164,11 +164,14 @@ Two things to know before using it:
   torch/torchaudio pair, and `git`, which the base image does not ship. `subtitler
   info` says which build this is: the note about `WITH_COHERE_MAIN` only appears on an
   image built with `--build-arg WITH_COHERE_MAIN=0`.
-- `align_word_timestamps` is a torchaudio op, and torchaudio only ever has a build
-  for one torch: `requirements.txt` pins the pair to 2.11 because none exists past
-  it. The pin is not enough on its own — torchaudio on PyPI declares no torch, so a
-  resolver pairs it with any torch and the CUDA lines disagree. The image installs
-  the pair from one PyTorch index instead (`TORCH_INDEX`, `cu128`).
+- `align_word_timestamps` is a torchaudio op, and torchaudio compiles its ops against
+  one torch. `requirements.txt` pins `torch` and `torchaudio` to the **same exact
+  version** — 2.11.0 — because torch moved to 2.15 while torchaudio stopped at 2.11.x,
+  and PyPI's `torchaudio` 2.11.1 was built against a torch that was never published to
+  PyPI: a range pin picks it next to torch 2.11.0 and the aligner dies at `dlopen` with
+  `undefined symbol: torch_exception_get_what_without_backtrace`. The image also installs
+  the pair from one PyTorch index (`TORCH_INDEX`, `cu128`, `TORCH_VERSION`), because
+  torchaudio on PyPI declares no torch at all.
 
 What the served prompt looks like is not a free choice: it is the instruction the
 model was trained on, copied out of its model card. The small sizes (1.8B, and
@@ -199,6 +202,7 @@ Two build args are left, and both default to what you want:
 | arg | default | what it does |
 |---|---|---|
 | `TORCH_INDEX` | `https://download.pytorch.org/whl/cu128` | the index the torch/torchaudio pair is installed from. `cu128` because ctranslate2 loads `libcublas.so.12`; use `cu130` only if your driver needs CUDA 13 |
+| `TORCH_VERSION` | `2.11.0` | the pair's version, installed from `TORCH_INDEX`. It must equal the pin in `requirements.txt` (a test says so) |
 | `WITH_COHERE_MAIN` | `1` | installs transformers from git main, the only place `cohere_asr_v2` exists. `0` keeps the release, which lists the Cohere Engines but cannot run them |
 | `DEBUG` | `0` | adds pytest, httpx and pyyaml so the suite runs inside the image: `docker compose exec subtitler python -m pytest tests` |
 A GPU that needs no CUDA of its own: the `LD_LIBRARY_PATH` in the image points at the

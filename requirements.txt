@@ -20,17 +20,21 @@ av>=12.3,<19
 nvidia-cublas-cu12>=12.4,<13
 
 # --- torch, and the pair it has to travel with ------------------------------------
-# torchaudio's ops are compiled against one torch, so the two must be the same
-# version. 2.11 is the newest pair that has a torchaudio build at all (none exists
-# for 2.12+), and the Cohere aligner's word timestamps are a torchaudio op.
+# Exact pins, same version for both, and read this before bumping either number:
 #
-# The version alone is not enough: torchaudio on PyPI declares no torch at all, so a
-# resolver will pair it with any torch and the two CUDA lines then disagree --
-# libtorchaudio.so is dlopened when the aligner runs, and fails there. The image
-# therefore installs the pair from one PyTorch index (TORCH_INDEX, cu128) before this
-# file, and these pins only keep it honest about the release line.
-torch>=2.11,<2.12
-torchaudio>=2.11,<2.12
+#   * torchaudio compiles its ops against one torch. The two CUDA lines must agree,
+#     so the image installs the pair from one PyTorch index (TORCH_INDEX, cu128)
+#     before this file.
+#   * 2.11.0 is the newest pair that has a torchaudio build at all (torch moved to
+#     2.15, torchaudio stopped at 2.11.x).
+#   * PyPI's torchaudio 2.11.1 is NOT a patch of 2.11.0: it is built against a torch
+#     that was never published to PyPI. A range pin picks it next to torch 2.11.0 and
+#     the aligner dies at dlopen:
+#       libtorchaudio.so: undefined symbol: torch_exception_get_what_without_backtrace
+#     `subtitler info` prints an aligner: line, and the Dockerfile probe imports
+#     forced_align so a build cannot ship this again.
+torch==2.11.0
+torchaudio==2.11.0
 
 # --- the translator, and the Cohere Transcribe 2 Engines ---------------------------
 # cohere_asr_v2 is on transformers main only as of 5.27, so the image installs main

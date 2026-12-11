@@ -21,10 +21,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import (AUDIO_LANGS, MAX_UPLOAD_BYTES, MT_SERVER, SUB_LANGS,
-                     cuda_status, detect_device, font_for, stt_models)
+                     cuda_status, detect_device, font_for, stt_model, stt_models)
 from .media import check_tools
 from .pipeline import run
-from .transcribe import default_model, model_is_cached
+from .transcribe import default_model
 from .translate import is_served as translator_served
 from .translate import model_id as translator_id
 from .translate import ready as translator_ready
@@ -61,9 +61,9 @@ JOBS_DIR = Path(os.environ.get("SUBTITLER_JOBS_DIR", ROOT / "jobs"))
 
 @app.get("/api/health")
 def health():
-    dev, ct = detect_device()
+    dev = detect_device()
     gpu_ok, gpu_reason = cuda_status()
-    return {"ok": True, "device": f"{dev}/{ct}", "ffmpeg": {"ok": ffmpeg_ok, "error": ffmpeg_error},
+    return {"ok": True, "device": dev, "ffmpeg": {"ok": ffmpeg_ok, "error": ffmpeg_error},
             "cuda": {"ok": gpu_ok, "reason": gpu_reason},
             "models": [m["model"] for m in stt_models()],
             "stt_models": stt_models(),
@@ -89,6 +89,10 @@ def transcribe_endpoint(
 ):
     if not ffmpeg_ok:
         raise HTTPException(503, f"ffmpeg toolchain unusable: {ffmpeg_error}")
+    try:
+        stt_model(model)      # a whisper name is answered with the models there are
+    except RuntimeError as exc:
+        raise HTTPException(400, str(exc))
     job_id = uuid.uuid4().hex[:12]
     job_dir = JOBS_DIR / job_id
     job_dir.mkdir(parents=True, exist_ok=True)

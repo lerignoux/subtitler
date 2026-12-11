@@ -5,42 +5,35 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-# STT models (faster-whisper / CTranslate2 names)
-MODELS = {
-    "large-v3": "best multilingual accuracy, needs ~5GB VRAM in fp16",
-    "large-v3-turbo": "~6x faster, slightly less accurate, ~3GB VRAM",
-    "medium": "CPU-friendly fallback",
-    "small": "fast, low quality",
-}
-DEFAULT_MODEL = "large-v3"
-
-# STT models that are not whisper: loaded with transformers instead of CTranslate2.
-# Cohere Transcribe 2 (apache-2.0, 14 languages, word-level timestamps at 10ms) is
-# what to reach for when whisper mishears the audio — it is also the forced aligner,
-# so a transcript can be timed against audio it already has.
-# STT models that are not whisper: loaded with transformers instead of CTranslate2.
-# Cohere Transcribe 2 (apache-2.0, 14 languages, word-level timestamps at 10ms) is
-# what to reach for when whisper mishears the audio — it is also the forced aligner,
-# so a transcript can be timed against audio it already has.
-COHERE_MODELS = {
+# The STT model: Cohere Transcribe 2 (apache-2.0, 14 languages, word-level timestamps
+# at 10 ms), loaded with transformers. It is also the forced aligner, so a transcript
+# can be timed against audio it already has.
+STT_MODELS = {
     "cohere-transcribe-2.0": "2B parameters, best accuracy (~9GB of RAM in bf16)",
     "cohere-transcribe-2.0-nano": "~1B parameters, the CPU-friendly one (~2GB of RAM)",
 }
+DEFAULT_MODEL = "cohere-transcribe-2.0"
 
 
 def stt_models() -> list[dict]:
-    """Every STT model on offer, the recommended ones first, with the engine that
-    loads it and the line the UI shows under the name. Whisper names next to
-    Cohere names is how a picker ends up looking like four sizes of the same thing.
+    """Every STT model on offer, with the engine that loads it and the line the UI
+    shows under the name."""
+    return [{"model": m, "engine": "cohere", "why": why} for m, why in STT_MODELS.items()]
+
+
+def stt_model(name: str | None) -> str:
+    """The STT model to run, or a clear error naming the ones there are.
+
+    Whisper used to be the default here, and `--model large-v3` is in scripts and saved
+    URLs: "no such model" with no idea of what to write instead is how those break.
     """
-    return [{"model": m, "engine": "cohere", "why": why}
-            for m, why in COHERE_MODELS.items()] + [
-        {"model": m, "engine": "whisper", "why": why} for m, why in MODELS.items()]
-
-
-def stt_is_cohere(model: str) -> bool:
-    """Which STT backend a model name asks for."""
-    return model in COHERE_MODELS or model.startswith("cohere-transcribe")
+    if not name or name == "auto":
+        return DEFAULT_MODEL
+    if name in STT_MODELS:
+        return name
+    raise RuntimeError(
+        f"no such STT model: {name} — whisper was removed from this app, pick one of "
+        f"{', '.join(STT_MODELS)}")
 
 # Upload limit for the web API. Bigger files go through the CLI with --server,
 # which extracts the audio locally instead of shipping the whole video.
@@ -51,7 +44,7 @@ MAX_UPLOAD_BYTES = int(os.environ.get("SUBTITLER_MAX_UPLOAD", 1024 ** 3))
 # so a part boundary is never a cut word. 0 sends the whole recording in one batch.
 CHUNK_MINS = float(os.environ.get("SUBTITLER_CHUNK_MINS", 30))
 
-# Audio languages we care about (whisper supports ~100, we expose these + auto)
+# Audio languages we care about (Cohere Transcribe 2 knows 14, we expose these + auto)
 AUDIO_LANGS = ["auto", "fr", "zh", "en", "ja", "es"]
 
 # Subtitle output languages
@@ -100,7 +93,7 @@ MT_SERVER_HINT = (
 LANG_NAMES = {"en": "English", "fr": "French", "zh": "Chinese",
               "ja": "Japanese", "es": "Spanish"}
 
-# Whisper and translation weights are fetched from huggingface on first use, from inside
+# Model weights are fetched from huggingface on first use, from inside
 # the container. When that fails the raw error is a connection stack trace, so
 # every model-loading failure ends with this.
 MODEL_DOWNLOAD_HINT = (
@@ -150,13 +143,13 @@ def font_for(lang: str) -> dict | None:
     return None
 
 
-# ctranslate2 dlopen()s these when device="cuda": the driver (injected by the
-# container runtime) and cuBLAS 12 (which a slim image has no idea about).
+# A GPU the container can see is not necessarily one torch can use: the driver is
+# injected by the runtime and cuBLAS 12 is a library a slim image has no idea about.
 CUDA_LIBS = ("libcuda.so.1", "libcublas.so.12")
 
 
 def cuda_libs_ok() -> str:
-    """First CUDA library ctranslate2 needs that cannot be loaded, '' when all load."""
+    """First CUDA library that cannot be loaded, '' when all load."""
     import ctypes
 
     for lib in CUDA_LIBS:
@@ -170,11 +163,11 @@ def cuda_libs_ok() -> str:
 def cuda_status() -> tuple[bool, str]:
     """(usable, why not) for GPU STT. A visible GPU is not enough, cuBLAS must load too."""
     try:
-        import ctranslate2
+        import torch
     except ImportError:
-        return False, "ctranslate2 is not installed"
+        return False, "torch is not installed"
     try:
-        if ctranslate2.get_cuda_device_count() < 1:
+        if not torch.cuda.is_available():
             return False, "no GPU visible in the container"
     except Exception:
         return False, "no GPU visible in the container"
@@ -182,13 +175,12 @@ def cuda_status() -> tuple[bool, str]:
     missing = cuda_libs_ok()
     if missing:
         return False, (f"GPU visible but {missing} cannot be loaded "
-                       "(nvidia-cublas-cu12 is in requirements.txt, or mount the host CUDA libs)")
+                       "(the CUDA build of torch needs its nvidia libraries, or mount the "
+                       "host CUDA libs)")
     return True, ""
 
 
-def detect_device() -> tuple[str, str]:
-    """Return (device, compute_type) for faster-whisper."""
+def detect_device() -> str:
+    """Where the STT weights go: cuda when torch can use the GPU, cpu otherwise."""
     usable, _ = cuda_status()
-    if usable:
-        return "cuda", "float16"
-    return "cpu", "int8"
+    return "cuda" if usable else "cpu"

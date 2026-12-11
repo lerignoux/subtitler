@@ -5,8 +5,8 @@ then do the video work **in the browser** with FFmpeg.wasm.
 
 ```
 ┌──────────────────────────┐   opus  ┌────────────────────────┐
-│ Browser                  │ ──────▶ │ FastAPI + faster-whisper│
-│  FFmpeg.wasm             │ ◀────── │  STT (Whisper, GPU ok)  │
+│ Browser                  │ ──────▶ │ FastAPI + transformers  │
+│  FFmpeg.wasm             │ ◀────── │  STT (Cohere, on GPU)   │
 │   · extract audio        │   srt   │  → SRT / VTT / JSON     │
 │   · add subtitle track   │         │  → translation (Qwen3)  │
 │   · burn into video      │         └────────────────────────┘
@@ -35,8 +35,8 @@ in memory) or the wasm core is unavailable; then the file is uploaded as-is when
 the API limit allows it.
 
 Languages: audio `auto / fr / zh / en / ja / es`, subtitles in `fr / zh / en`.
-Every target that is not the Audio language goes through a Translator; Whisper's
-own `translate` task is only used when there is no Translator to ask.
+Every target that is not the Audio language goes through a Translator: the
+transcriber writes down what it heard, in the language of the audio, and nothing else.
 
 Two of them, and one flag picks between them:
 
@@ -48,7 +48,7 @@ Two of them, and one flag picks between them:
 * **served** — `--mt-server URL` / `SUBTITLER_MT_SERVER` for any OpenAI-compatible
   endpoint (llama.cpp's `llama-server`, vLLM, SGLang). This is how
   `tencent/Hy-MT3-30B-A3B` translates here: a model built for translation, 102
-  languages, too big for the GPU Whisper is on. See Serving the translator below.
+  languages, too big for the GPU the transcriber is on. See Serving the translator below.
 
 Whichever one ran is what `GET /api/health` and `python -m subtitler.cli info`
 report, because "the translation did not change" usually means old code is running.
@@ -147,42 +147,35 @@ host needs the same paths exported, since it does not read `.env`.
 |---|---|---|
 | Hy-MT3 GGUFs | `~/models/subtitler/hy-mt3/`, or `SUBTITLER_MT_MODELS_DIR` in `.env` | `subtitler mt get 30b` |
 | the `llama-server` binary | not downloaded: the `hy-mt3` service pulls `ghcr.io/ggml-org/llama.cpp:server-b13016`; to build llama.cpp yourself, set `SUBTITLER_LLAMA_SERVER` to it and run `subtitler mt serve` | see `docker-compose.yml` |
-| whisper weights | `$HF_HOME`, mounted in the container from `SUBTITLER_HF_MODELS_DIR` | `hf download Systran/faster-whisper-large-v3` |
-| Cohere Transcribe 2 | same `$HF_HOME` | downloaded on first `-m cohere-*` run |
+| the STT weights | `$HF_HOME`, mounted in the container from `SUBTITLER_HF_MODELS_DIR` | downloaded on first run, or `hf download CohereLabs/cohere-transcribe-2.0` |
 | the in-process Qwen | same `$HF_HOME` | `hf download Qwen/Qwen3-4B-Instruct-2507` |
 
 ### Speech to text
 
-The picker (UI dropdown, `-m`) lists every model with the engine that loads it, so a
-whisper size is never sitting next to a Cohere name unlabelled:
+One engine: **Cohere Transcribe 2** (apache-2.0, 14 languages). It writes down what it
+hears, in the audio's own language, and times every word in the same pass (10 ms),
+which the cue splitter uses to cut cues on pauses and sentence ends instead of
+trusting whole-sentence segments.
 
-| model | engine | what it is for |
+| model | parameters | what it is for |
 |---|---|---|
-| `cohere-transcribe-2.0` | Cohere Transcribe 2 | 2B params, best accuracy, ~9 GB RAM in bf16 — **the default** |
-| `cohere-transcribe-2.0-nano` | Cohere Transcribe 2 | ~1B params, ~2 GB RAM, the CPU-friendly one |
-| `large-v3` | Whisper (faster-whisper) | best multilingual whisper accuracy, ~5 GB VRAM in fp16 |
-| `large-v3-turbo` | Whisper | ~6x faster, slightly less accurate, ~3 GB VRAM |
-| `medium` | Whisper | CPU-friendly fallback |
-| `small` | Whisper | fast, low quality |
+| `cohere-transcribe-2.0` | 2B | best accuracy, ~9 GB RAM in bf16 — **the default** |
+| `cohere-transcribe-2.0-nano` | 1B | ~2 GB RAM, the CPU-friendly one: ~30 s for 87 s of audio on 8 cores |
 
-Whisper ships `small` in the image and needs a download for the `large-v3` pair.
-**Cohere Transcribe 2** is the one to reach for when whisper is wrong on the accent or
-the language: on the Chinese interview that started this branch, whisper `small` wrote
-"Envie de voir" for 英伟达 while the nano
-checkpoint (~1 GB, ~30 s for 87 s of audio, on CPU) wrote the whole dialogue. It
-also returns **word timestamps** (10 ms), which the cue splitter uses to cut cues on
-pauses and sentence ends instead of trusting whisper's own segments.
-
+Whisper used to be here, and it is what `-m large-v3` asks for: the CLI refuses that
+name and says so. On the Chinese interview that started this branch, whisper `small`
+wrote "Envie de voir" for 英伟达 while the nano checkpoint wrote the whole dialogue,
+so the older engine had nothing left to contribute.
 
 `subtitler info` prints the whole list and which one it would pick by default.
 
 Two things to know before using it:
 
-- `cohere_asr_v2` is not in a transformers release, so the image installs transformers
-  from git main — `--no-deps`, or main drags in its own torch over the pinned
-  torch/torchaudio pair, and `git`, which the base image does not ship. `subtitler
-  info` says which build this is: the note about `WITH_COHERE_MAIN` only appears on an
-  image built with `--build-arg WITH_COHERE_MAIN=0`.
+- `cohere_asr_v2` is the model type transformers dispatches on, and **5.27.0 is the
+  release that has it**: it was on git main when this project started, and it has since
+  shipped, so `requirements.txt` installs the release. `--build-arg WITH_COHERE_MAIN=1`
+  is left for an engine newer than that release, and needs `git`, which the base image
+  does not ship.
 - `align_word_timestamps` is a torchaudio op, and torchaudio compiles its ops against
   one torch. `requirements.txt` pins `torch` and `torchaudio` to the **same exact
   version** — 2.11.0 — because torch moved to 2.15 while torchaudio stopped at 2.11.x,
@@ -196,6 +189,21 @@ Two things to know before using it:
   `transformers[audio]`, whose unpinned torchaudio re-breaks the pair above. Both ship
   wheels with libsndfile bundled, so the image needs no apt and no compiler for them.
 
+#### Long recordings
+
+A 2 h recording does not go through in one batch: the transcriber holds the whole
+recording's activations at once and the GPU runs out of memory. The recording is cut
+into ~30 min parts, each one is transcribed on its own, and the cues are put back where
+they sit in the recording.
+
+The cut is made at a **silence**: an energy profile of the audio picks the quietest
+whole second within a couple of minutes of each target, so a part boundary falls in a
+pause rather than between two words of one sentence. Parts are cut with ffmpeg, not in
+memory, and each is deleted as soon as its cues are in.
+
+`SUBTITLER_CHUNK_MINS` sets the part length (default 30, `0` sends the whole recording
+in one batch); `subtitler info` prints the value a job would use.
+
 What the served prompt looks like is not a free choice: it is the instruction the
 model was trained on, copied out of its model card. The small sizes (1.8B, and
 30B-A3B on a bad day) answer with a translation of that instruction instead of the
@@ -204,40 +212,37 @@ Background information when it does. Wrapping the cue in quotes is worse than no
 doing it: the model card's "retain the delimiters" is literal, and the quotes end up
 in the subtitle.
 
-- `~/models/subtitler/hf` (mounted at `/app/models`) holds the Whisper weights so they survive rebuilds.
+- `~/models/subtitler/hf` (mounted at `/app/models`) holds the STT and translator weights so they survive rebuilds.
 - The image vendors `@ffmpeg/core` (~31MB) at build time; `tools/fetch_wasm.sh`
   does the download when it is not already on disk.
 
 ### GPU, and the one requirements.txt
 
-There is no CPU build, and there used to be three dependency files. Both are gone:
-a CPU whisper is not accurate enough for the languages this project exists for, so
-`requirements.txt` is the single list — faster-whisper, ctranslate2's cuBLAS 12, the
-torch/torchaudio pair, transformers and the web service.
+There is no CPU build, and there used to be three dependency files. Both are gone: the
+image always installs the CUDA build of torch, so `requirements.txt` is the single
+list — the torch/torchaudio pair, the two audio decoders, transformers and the web
+service.
 
-cuBLAS 12 comes from `nvidia-cublas-cu12`: ctranslate2 loads `libcublas.so.12` by
-name, a slim image has none, and torch ≥ 2.15 ships CUDA 13 (`libcublas.so.13`) so
-it no longer provides it. If the ~600MB wheel is not wanted, mount the host's CUDA 12
-libraries instead — the override template shows both.
+torch's own CUDA libraries come from its `nvidia-*` wheels.
 
 Two build args are left, and both default to what you want:
 
 | arg | default | what it does |
 |---|---|---|
-| `TORCH_INDEX` | `https://download.pytorch.org/whl/cu128` | the index the torch/torchaudio pair is installed from. `cu128` because ctranslate2 loads `libcublas.so.12`; use `cu130` only if your driver needs CUDA 13 |
+| `TORCH_INDEX` | `https://download.pytorch.org/whl/cu128` | the index the torch/torchaudio pair is installed from. One index, because torchaudio declares no torch at all; use `cu130` only if your driver needs CUDA 13 |
 | `TORCH_VERSION` | `2.11.0` | the pair's version, installed from `TORCH_INDEX`. It must equal the pin in `requirements.txt` (a test says so) |
-| `WITH_COHERE_MAIN` | `1` | installs transformers from git main, the only place `cohere_asr_v2` exists. `0` keeps the release, which lists the Cohere Engines but cannot run them |
+| `WITH_COHERE_MAIN` | `0` | `1` installs transformers from git main, for an STT engine newer than the 5.27 release that has the current one. `0` keeps the release, which is what the requirements pin needs |
 | `DEBUG` | `0` | adds pytest, httpx and pyyaml so the suite runs inside the image: `docker compose exec subtitler python -m pytest tests` |
 A GPU that needs no CUDA of its own: the `LD_LIBRARY_PATH` in the image points at the
 `nvidia/cublas/lib` of the wheel, because a torch >= 2.15 one is the wrong soname.
 
-`/api/health` reports `cuda: {ok, reason}`. A GPU that cannot load cuBLAS is
-reported as `cpu`, and a job that hits it falls back to `cpu/int8` and says so in
-its result instead of dying.
+`/api/health` reports `cuda: {ok, reason}`, and `device:` is the same answer. A GPU
+whose cuBLAS will not load is reported as `cpu`, and a load that fails on it falls
+back to the CPU and says so in the job's result instead of dying.
 
 ### Network and model weights
 
-Whisper and translation weights are downloaded **inside the container** on first use,
+Model weights are downloaded **inside the container** on first use,
 into `HF_HOME=/app/models` (mounted from `~/models/subtitler/hf` by default). The
 build proxy does not help there — the running container needs it too:
 
@@ -254,8 +259,8 @@ curl but python needs `pysocks`, so use the http proxy.
 Or skip the download altogether by fetching on the host into the mounted dir:
 
 ```bash
-HF_HOME=/home/laurent/app/models/huggingface hf download Systran/faster-whisper-large-v3
-HF_HOME=/home/laurent/app/models/huggingface hf download Qwen/Qwen3-4B-Instruct-2507   # fr/zh output
+HF_HOME=~/models/subtitler/hf hf download CohereLabs/cohere-transcribe-2.0-nano
+HF_HOME=~/models/subtitler/hf hf download Qwen/Qwen3-4B-Instruct-2507                  # fr/zh output
 ```
 
 (`huggingface-cli download` on older huggingface_hub). A failed load now names
@@ -304,7 +309,7 @@ subtitler video.mp4 -s en -f srt,vtt            # subtitles next to the file
 subtitler video.mkv --mux                       # subtitles + muxed copy, all local
 subtitler video.mkv --burn -s zh                # burn server-side (needs CJK font)
 subtitler interview.opus -s fr --mt-server http://127.0.0.1:8080   # Hy-MT3 over llama.cpp
-subtitler *.mkv -m large-v3-turbo --json
+subtitler *.mkv -m cohere-transcribe-2.0-nano --json
 ```
 
 ## Big files (over 1 GB)
@@ -350,13 +355,14 @@ re-encodes the video with no text at all.
 | Symptom | Fix |
 | --- | --- |
 | `ffprobe: error while loading shared libraries: libquadmath.so.0` | partial apt install in the image; rebuild with `--no-cache`. `/api/health` reports it under `ffmpeg.error` |
-| `open() got an unexpected keyword argument 'metadata_errors'` | faster-whisper 1.2 needs `12.3 <= av < 19` (av 19 removed the kwarg, faster-whisper has no newer release). Rebuild with `--no-cache`; check with `podman-compose exec subtitler python3 -c "import av,faster_whisper;print(av.__version__, faster_whisper.__version__)"` |
+| `-m large-v3` answers `no such STT model` | whisper was removed: pick `cohere-transcribe-2.0` or its `-nano` |
+| a long job dies with `CUDA out of memory`, or the transcriber is killed by the OOM killer | one batch held too much of the recording: `SUBTITLER_CHUNK_MINS` sets the part length (default 30 min), `0` disables the cutting altogether — leave it alone unless you are sure the recording fits |
 | `Failed to copy ... No space left on device` while installing torch | the CUDA torch is ~6GB unpacked once the `nvidia-*-cu13` deps come with it, and the `--mount=type=cache,target=/root/.cache/uv` layer cache lives on the same disk. Prune it (`podman image prune`, `buildah rm`) and build on a filesystem with room |
 | `Input type (float) and bias type (c10::BFloat16)`, or a device note naming the same GPU twice | the running container predates the device and dtype fixes: grep the container as above, then `up -d --force-recreate` |
 | `WARNING: Invalid HTTP request received` | something is speaking TLS to the plain HTTP port; open `http://127.0.0.1:8765` explicitly, or point your proxy at `proxy_pass http://127.0.0.1:8765;` |
 | `load_audio requires soundfile and soxr, which were not found` | the image predates those two being in requirements.txt — `transformers` does not declare them. Rebuild; `subtitler info` prints an `stt deps:` line naming every one |
 | `Could not load this library: .../torchaudio/lib/libtorchaudio.so` | torch and torchaudio are not the same build. `subtitler info` prints an `stt deps:` line naming it. Rebuild: the Dockerfile installs the pair from one index (`TORCH_INDEX`) |
-| `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but the image has no cuBLAS 12, which `nvidia-cublas-cu12` in requirements.txt is supposed to provide. Rebuild with `--no-cache`, or mount the host libs; `subtitler info` prints why cuda is off |
+| `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but torch's CUDA libraries are not where the loader looks: `LD_LIBRARY_PATH` points at the venv's `nvidia/cublas/lib`. Rebuild with `--no-cache`, or mount the host libs; `subtitler info` prints why cuda is off |
 | a job dies at the translation step with `-> 503:` and no body | the container's HTTP_PROXY was aimed at the translator: `NO_PROXY` must list `localhost,127.0.0.1,hy-mt3`. The code ignores the proxy for that call anyway, so this is an image from before the fix — rebuild it |
 | `could not load Qwen/Qwen3-4B-Instruct-2507` or a job stuck at 0% "downloading … weights" | the container has no direct internet: runtime proxy in `docker-compose.override.yml` (see Network and model weights) or pre-download into `~/models/subtitler/hf` |
 | `The task translation has been removed from transformers` | an old image built against `transformers>=4.44`. Rebuild (`docker compose build --no-cache`): the translator is a chat model driven by `subtitler/translate.py`, no `translation` pipeline involved |

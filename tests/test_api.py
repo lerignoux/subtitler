@@ -18,8 +18,9 @@ def client(tmp_path, monkeypatch):
         srt.write_text("1\n00:00:00,500 --> 00:00:02,000\nBonjour le monde\n", encoding="utf-8")
         return Result(
             source=src, out_dir=out_dir, language="fr", language_probability=0.9,
-            subtitle_language="fr", duration=2.0, model=kwargs.get("model", "small"),
-            device="cpu/int8", files={"srt": srt}, elapsed=1.25,
+            subtitle_language="fr", duration=2.0,
+            model=kwargs.get("model", "cohere-transcribe-2.0"),
+            device="cpu", files={"srt": srt}, elapsed=1.25,
         )
 
     monkeypatch.setattr(api, "run", fake_run)
@@ -28,7 +29,7 @@ def client(tmp_path, monkeypatch):
 
 
 def upload(client, name="movie.mkv", **data):
-    form = {"model": "small", "language": "fr", "formats": "srt,vtt"} | data
+    form = {"model": "cohere-transcribe-2.0", "language": "fr", "formats": "srt,vtt"} | data
     return client.post("/api/transcribe",
                        files={"file": (name, b"fake-video-bytes", "video/x-matroska")},
                        data=form)
@@ -37,8 +38,8 @@ def upload(client, name="movie.mkv", **data):
 def test_health_reports_device_models_and_wasm(client):
     body = client.get("/api/health").json()
     assert body["ok"] is True
-    assert body["device"].startswith(("cpu/", "cuda/"))
-    assert "large-v3" in body["models"]
+    assert body["device"] in ("cpu", "cuda"), "a device, not a device/compute_type pair"
+    assert "cohere-transcribe-2.0" in body["models"]
     # the picker has to say which engine loads what, and preselect the same thing
     # the CLI would with no --model
     assert any(m["engine"] == "cohere" for m in body["stt_models"])
@@ -93,7 +94,7 @@ def test_upload_over_the_limit_is_refused(client, monkeypatch):
     res = client.post(
         "/api/transcribe",
         files={"file": ("huge.mkv", b"x" * 4096, "video/x-matroska")},
-        data={"model": "small", "formats": "srt"})
+        data={"model": "cohere-transcribe-2.0", "formats": "srt"})
     assert res.status_code == 413
     assert "--server" in res.json()["detail"]
     assert not api.JOBS, "a refused upload must not leave a job behind"
@@ -170,13 +171,13 @@ def test_web_ui_is_served(client):
 
 
 def test_the_model_picker_names_the_engine_of_each_model():
-    """The UI listed four bare whisper names, which is how "which of these is the
-    Cohere one, and should I care" starts. The list comes from the API, grouped."""
+    """The picker never keeps its own copy of which model is which: the list comes from
+    the API, and each option says what loads it and why to pick it."""
     from pathlib import Path
 
     js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text()
     assert "stt_models" in js, "the picker reads the list the API builds, not a copy"
-    assert "Cohere Transcribe 2" in js and "Whisper" in js, "group by engine"
+    assert "Cohere Transcribe 2" in js, "the group label names the engine that loads them"
     assert "optgroup" in js and ".title" in js, "the why shows in the picker"
 
 
@@ -194,7 +195,7 @@ def test_a_job_pushes_its_state_instead_of_being_asked_for(client):
             status="done", progress=100.0, message="done",
             result={"files": {"srt": "x", "vtt": "x", "json": "x"},
                     "duration": 12.0, "elapsed": 9.0, "language": "fr",
-                    "subtitle_language": "en", "model": "large-v3", "device": "cpu",
+                    "subtitle_language": "en", "model": "cohere-transcribe-2.0", "device": "cpu",
                     "language_probability": 0.99},
         )
         second = ws.receive_json()
@@ -208,3 +209,14 @@ def test_an_unknown_job_over_the_socket_answers_instead_of_hanging(client):
     with client.websocket_connect("/ws/jobs/never-heard") as ws:
         msg = ws.receive_json()
         assert msg["status"] == "error" and "unknown" in msg["message"]
+
+
+def test_an_old_bookmark_naming_a_whisper_model_is_refused(client):
+    """`-m large-v3` survives in shell history and saved bookmarks. The endpoint answers
+    with the names it actually has, before writing a job nothing can run."""
+    r = client.post("/api/transcribe",
+                    files={"file": ("old.mkv", b"x", "video/x-matroska")},
+                    data={"model": "large-v3", "language": "fr", "formats": "srt"})
+    assert r.status_code == 400
+    assert "removed" in r.text
+    assert "cohere-transcribe-2.0" in r.text, "names what to post instead"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install subtitler: ffmpeg + fonts + python venv + deps. One dependency list, and it
-# needs a GPU: a CPU whisper is not accurate enough for the languages here.
+# needs a GPU: the STT engine is only accurate enough in bf16 on one.
 set -euo pipefail
 
 SUDO=""

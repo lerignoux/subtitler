@@ -5,11 +5,10 @@ const $ = (s) => document.querySelector(s);
 let health = null;
 let objectUrls = [];
 
-// Which STT backend loads a model: whisper names sitting next to Cohere names is
-// how the picker looked like four sizes of one thing. The reason each is worth
-// picking goes in the option's title, so the choice is legible before it runs.
-const STT_ENGINES = {cohere: 'Cohere Transcribe 2 (word timestamps, best for names)',
-                     whisper: 'Whisper (faster-whisper)'};
+// What the engine that loads each model is called, shown as the picker's group label.
+// The reason a model is worth picking goes in the option's title, so the choice is
+// legible before it runs.
+const STT_ENGINES = {cohere: 'Cohere Transcribe 2 (word timestamps, best for names)'};
 
 async function init() {
   try {

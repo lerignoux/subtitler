@@ -12,7 +12,7 @@ def transcript(segments=None):
     return Transcript(
         language="fr", language_probability=0.9, duration=4.0,
         segments=segments if segments is not None else list(SEGS),
-        model="small", device="cpu/int8",
+        model="cohere-transcribe-2.0-nano", device="cpu",
     )
 
 
@@ -93,7 +93,7 @@ def test_json_carries_metadata_and_segments():
     data = json.loads(sub.to_json(transcript()))
     assert data["language"] == "fr"
     assert data["duration"] == 4.0
-    assert data["device"] == "cpu/int8"
+    assert data["device"] == "cpu"
     assert len(data["segments"]) == 2
     assert data["segments"][0] == {"start": 0.5, "end": 2.0, "text": "Hello there"}
 

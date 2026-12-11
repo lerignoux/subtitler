@@ -81,35 +81,40 @@ def test_font_for_uses_cjk_candidates_for_japanese(tmp_path, monkeypatch):
 
 
 def test_detect_device_falls_back_to_cpu(monkeypatch):
-    monkeypatch.setattr("subtitler.config.cuda_status", lambda: (False, "no GPU visible in the container"))
-    assert detect_device() == ("cpu", "int8")
+    monkeypatch.setattr("subtitler.config.cuda_status",
+                        lambda: (False, "no GPU visible in the container"))
+    assert detect_device() == "cpu"
 
 
 def test_detect_device_uses_cuda_only_when_cuda_status_agrees(monkeypatch):
     monkeypatch.setattr("subtitler.config.cuda_status", lambda: (True, ""))
-    assert detect_device() == ("cuda", "float16")
+    assert detect_device() == "cuda"
+
+
+def _fake_torch(monkeypatch, available: bool):
+    """torch.cuda.is_available() is the only GPU question the config asks now: there is
+    no ctranslate2 to keep in step with the driver any more."""
+    fake = types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: available))
+    monkeypatch.setitem(sys.modules, "torch", fake)
 
 
 def test_cuda_status_needs_both_the_driver_and_cublas(monkeypatch):
-    fake = types.SimpleNamespace(get_cuda_device_count=lambda: 1)
-    monkeypatch.setitem(sys.modules, "ctranslate2", fake)
+    _fake_torch(monkeypatch, available=True)
     monkeypatch.setattr("subtitler.config.cuda_libs_ok", lambda: "libcublas.so.12")
 
     ok, reason = cuda_status()
     assert ok is False
-    assert "libcublas.so.12" in reason and "nvidia-cublas-cu12" in reason
+    assert "libcublas.so.12" in reason and "torch" in reason
 
 
 def test_cuda_status_ok_when_a_gpu_and_libs_are_there(monkeypatch):
-    fake = types.SimpleNamespace(get_cuda_device_count=lambda: 1)
-    monkeypatch.setitem(sys.modules, "ctranslate2", fake)
+    _fake_torch(monkeypatch, available=True)
     monkeypatch.setattr("subtitler.config.cuda_libs_ok", lambda: "")
     assert cuda_status() == (True, "")
 
 
 def test_cuda_status_without_a_gpu(monkeypatch):
-    fake = types.SimpleNamespace(get_cuda_device_count=lambda: 0)
-    monkeypatch.setitem(sys.modules, "ctranslate2", fake)
+    _fake_torch(monkeypatch, available=False)
     ok, reason = cuda_status()
     assert ok is False and reason == "no GPU visible in the container"
 

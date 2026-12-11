@@ -9,7 +9,7 @@ from pathlib import Path
 from . import burn as burn_mod
 from . import subtitles as sub_mod
 from . import translate as tr_mod
-from .config import DEFAULT_MODEL, stt_is_cohere
+from .config import DEFAULT_MODEL
 from .media import extract_audio, mux_subtitles, probe, subtitle_output_ext
 from .transcribe import Transcript, model_is_cached, release as release_stt, transcribe
 
@@ -48,18 +48,15 @@ class Result:
 def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
         audio_lang: str = "auto", sub_lang: str | None = None,
         formats: list[str] | None = None, burn_in: bool = False, mux: bool = False,
-        device: str | None = None, compute_type: str | None = None,
-        beam_size: int = 5, vad: bool = True, keep_audio: bool = False,
+        device: str | None = None, keep_audio: bool = False,
         translate_model: str | None = None, translate_context: int | None = None,
         translate_server: str | None = None, translate_glossary: str | None = None,
         progress=None, stage=None) -> Result:
-    """source -> wav -> whisper -> (optional translate) -> srt/vtt/json -> (optional burn).
+    """source -> wav -> transcribe -> (optional translate) -> srt/vtt/json -> (optional burn).
 
-    sub_lang: None = same language as the audio. Without a translator of our own
-    English output uses whisper's own translate task, which is an ASR shortcut and
-    not machine translation; a translator we configure (in-process --mt-model, or
-    served with --mt-server / SUBTITLER_MT_SERVER) does every target, English
-    included.
+    sub_lang: None = same language as the audio. Any other target is the Translator's
+    doing (in-process --mt-model, or served with --mt-server / MT_SERVER): the
+    transcriber only ever says what it heard, in the audio's own language.
     """
     t0 = time.time()
     stage = stage or (lambda msg: None)
@@ -84,19 +81,11 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
     stage("extracting audio")
     extract_audio(source, wav)
 
-    # English subtitles: let whisper translate directly (better than post-translation).
-    # Cohere Transcribe has no translate task — its cues go through the Translator.
-    whisper_task = "transcribe"
-    if sub_lang == "en" and audio_lang not in ("en",) and not served and not stt_is_cohere(model):
-        whisper_task = "translate"
-
     stage(f"loading {model} + transcribing"
           if model_is_cached(model) else
           f"downloading {model} weights, first run only")
     tr: Transcript = transcribe(
-        wav, model_size=model, language=audio_lang, task=whisper_task,
-        device=device, compute_type=compute_type, beam_size=beam_size, vad=vad,
-        progress=progress,
+        wav, model_size=model, language=audio_lang, device=device, progress=progress,
     )
 
     detected = tr.language
@@ -104,14 +93,15 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
     segments = tr.segments
 
     def translate(detected: str, target: str) -> list:
-        # the in-process translator needs the GPU for itself (Qwen3-4B + large-v3
-        # > 12GB); a served one does not touch it, so whisper stays loaded
+        # the in-process translator needs the GPU for itself (a 4B chat model and a
+        # 2B transcriber do not fit a 12GB card together); a served one does not
+        # touch it, so the transcriber stays loaded
         if not served:
             release_stt()
         stage(f"translating {detected} -> {target} with {tr_mod.model_id()}")
         return tr_mod.translate(segments, detected, target)
 
-    if target != detected and whisper_task == "transcribe":
+    if target != detected:
         segments = translate(detected, target)
 
     tr.segments = segments

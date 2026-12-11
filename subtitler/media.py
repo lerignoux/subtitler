@@ -91,7 +91,8 @@ def probe(path: Path) -> dict:
 
 
 def extract_audio(path: Path, out_wav: Path) -> Path:
-    """Extract audio to 16kHz mono wav (what whisper wants)."""
+    """Extract audio to 16 kHz mono pcm16 wav: what the transcriber and the energy
+    profile both read without a decoder in the way."""
     check_ffmpeg()
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     cmd = [

@@ -43,14 +43,17 @@ for path in / /app.js /ffmpeg-ops.js /ffmpeg-client.js /style.css \
   [ "$code" = 200 ] || exit 1
 done
 
+echo "==> the stt stack as the container sees it"
+$COMPOSE exec -T subtitler python3 -m subtitler.cli info | grep -E "device:|stt models:|stt deps:|audio chunks:"
+
 echo "==> font endpoint"
 code=$(curl -fsS -o /dev/null -w '%{http_code}' "$URL/api/font?lang=zh")
 echo "  $code /api/font?lang=zh (200 = a CJK font is installed)"
 
 if [ "${SMOKE_TRANSCRIBE:-0}" = 1 ]; then
-  echo "==> transcription (model ${SMOKE_MODEL:-small}, downloads weights on first run)"
+  echo "==> transcription (model ${SMOKE_MODEL:-cohere-transcribe-2.0-nano}, downloads weights on first run)"
   ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=440:duration=3" /tmp/subtitler-smoke.wav
-  job=$(curl -fsS -F "file=@/tmp/subtitler-smoke.wav" -F "model=${SMOKE_MODEL:-small}" \
+  job=$(curl -fsS -F "file=@/tmp/subtitler-smoke.wav" -F "model=${SMOKE_MODEL:-cohere-transcribe-2.0-nano}" \
         -F "formats=srt" "$URL/api/transcribe" | python3 -c 'import json,sys; print(json.load(sys.stdin)["job_id"])')
   for _ in $(seq 1 120); do
     status=$(curl -fsS "$URL/api/jobs/$job" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')
@@ -61,6 +64,20 @@ if [ "${SMOKE_TRANSCRIBE:-0}" = 1 ]; then
   curl -fsS "$URL/api/jobs/$job" | python3 -c 'import json,sys; print(json.load(sys.stdin)["download"])'
   echo "==> srt"
   curl -fsS "$URL/api/jobs/$job/file/srt" | head -5
+
+  echo "==> the weights land where the inputs go (a conv-layer type mismatch is a device bug)"
+  $COMPOSE exec -T subtitler python3 - <<'INNER'
+from subtitler.config import detect_device
+from subtitler.transcribe import load_cohere
+import torch
+dev = detect_device()
+model, _ = load_cohere("cohere-transcribe-2.0-nano", dev)
+p = next(model.parameters())
+print("weights: %s %s on a %s run" % (p.device, p.dtype, dev))
+assert str(p.device).split(":")[0] == dev.split(":")[0], "the weights are not on the device"
+if dev == "cuda":
+    assert p.dtype is not torch.float32, "bf16 expected on the GPU: fp32 weights cost VRAM"
+INNER
 fi
 
 echo "==> smoke ok"

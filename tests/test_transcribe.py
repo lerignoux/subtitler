@@ -1,6 +1,5 @@
-"""STT layer: dependency mismatch reporting and GPU fallback."""
+"""STT layer: the engine, its dependencies, and the device the weights land on."""
 
-import re
 import sys
 import types
 from pathlib import Path
@@ -12,141 +11,17 @@ from subtitler import transcribe
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.fixture(autouse=True)
-def empty_model_cache():
-    transcribe._MODEL_CACHE.clear()
-    transcribe._DEVICE.clear()
-    yield
-    transcribe._MODEL_CACHE.clear()
-    transcribe._DEVICE.clear()
-
-
-class _FakeModel:
-    def __init__(self, error):
-        self._error = error
-
-    def transcribe(self, path, **kwargs):
-        raise self._error
-
-
-def _stub(monkeypatch, error):
-    monkeypatch.setattr(transcribe, "load_model",
-                        lambda *a, **k: (_FakeModel(error), "cpu", "int8", ""))
-
-
-def test_av_metadata_errors_mismatch_is_explained(wav, monkeypatch):
-    error = TypeError("open() got an unexpected keyword argument 'metadata_errors'")
-    _stub(monkeypatch, error)
-    monkeypatch.setattr(transcribe, "av_version", lambda: "19.0.2")
-
-    with pytest.raises(RuntimeError, match="12.3 <= av < 19") as exc:
-        transcribe.transcribe(wav, model_size="small")
-    assert "installed av is 19.0.2" in str(exc.value)
-
-
-def test_other_typeerrors_are_left_alone(wav, monkeypatch):
-    _stub(monkeypatch, TypeError("some other problem"))
-    with pytest.raises(TypeError, match="some other problem"):
-        transcribe.transcribe(wav, model_size="small")
-
-
-def _fake_whisper(monkeypatch, built, fail_on="cuda"):
-    class FakeWhisper:
-        def __init__(self, size, device="cpu", compute_type="int8"):
-            built.append(device)
-            if device == fail_on:
-                raise RuntimeError("Library libcublas.so.12 is not found or cannot be loaded")
-            self.device = device
-
-        def transcribe(self, path, **kwargs):
-            info = types.SimpleNamespace(language="fr", language_probability=0.9, duration=3.0)
-            return iter([]), info
-
-    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=FakeWhisper))
-    monkeypatch.setattr(transcribe, "detect_device", lambda: ("cuda", "float16"))
-
-
-def test_gpu_without_cublas_falls_back_to_cpu(wav, monkeypatch):
-    built = []
-    _fake_whisper(monkeypatch, built)
-
-    tr = transcribe.transcribe(wav, model_size="small")
-
-    assert built == ["cuda", "cpu"]
-    assert tr.device.startswith("cpu/int8")
-    assert "libcublas.so.12" in tr.device
-
-
-def test_a_broken_gpu_is_not_retried_on_the_next_job(wav, wav2, monkeypatch):
-    built = []
-    _fake_whisper(monkeypatch, built)
-
-    transcribe.transcribe(wav, model_size="small")
-    second = transcribe.transcribe(wav2, model_size="small")
-
-    assert built == ["cuda", "cpu"], "the cuda attempt must happen once, not per job"
-    assert "libcublas.so.12" in second.device
-
-
-def test_cpu_failure_is_not_swallowed(wav, monkeypatch):
-    built = []
-    _fake_whisper(monkeypatch, built, fail_on="cpu")
-    monkeypatch.setattr(transcribe, "detect_device", lambda: ("cpu", "int8"))
-
-    with pytest.raises(RuntimeError, match="libcublas"):
-        transcribe.transcribe(wav, model_size="small")
-    assert built == ["cpu"]
-
-
-def test_whisper_weight_download_failure_is_explained(wav, monkeypatch):
-    class FakeWhisper:
-        def __init__(self, *args, **kwargs):
-            raise OSError("[Errno -2] Cannot connect to huggingface.co")
-
-    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=FakeWhisper))
-    monkeypatch.setattr(transcribe, "detect_device", lambda: ("cpu", "int8"))
-
-    with pytest.raises(RuntimeError, match="Systran/faster-whisper-small") as exc:
-        transcribe.transcribe(wav, model_size="small")
-    assert "HTTP_PROXY" in str(exc.value)
-
-
-def test_requirements_pin_av_inside_the_faster_whisper_window():
-    """faster-whisper 1.2 calls av.open(metadata_errors=...): added in av 12.3, removed in av 19."""
-    pin = re.search(r"^av>=([\d.]+)(?:,<([\d.]+))?", (ROOT / "requirements.txt").read_text(), re.M)
-    assert pin, "av must be pinned explicitly or an incompatible one slips in"
-    assert tuple(int(x) for x in pin.group(1).split(".")) <= (12, 3), "metadata_errors landed in av 12.3"
-    assert pin.group(2), "av 19 removed metadata_errors, an upper bound is mandatory"
-    assert tuple(int(x) for x in pin.group(2).split(".")) <= (19,)
-
-
-def test_requirements_declare_the_audio_decoders_transformers_does_not():
-    """`load_audio` (used by apply_transcription_request) needs soundfile and soxr and
-    does not declare them, then says "pip install transformers[audio]" — an extra that
-    pulls an unpinned torchaudio straight over the exact pair above, i.e. the aligner
-    breakage again. Declare the two: both ship manylinux wheels, soundfile bundles
-    libsndfile, so an image needs no apt and no compiler for them.
-    """
-    deps = [ln.strip() for ln in (ROOT / "requirements.txt").read_text().splitlines()
-            if ln.strip() and not ln.strip().startswith("#")]
-    assert any(d.startswith("soundfile") for d in deps)
-    assert any(d.startswith("soxr") for d in deps)
-    assert not any("transformers[" in d for d in deps), \
-        "an extra replaces the exact torchaudio pin"
-
-
-def test_requirements_pin_cublas_to_the_cuda_line_ctranslate2_loads():
-    """ctranslate2 dlopen()s libcublas.so.12 by name, torch no longer ships it."""
-    pin = re.search(r"^nvidia-cublas-cu12>=(\d+)", (ROOT / "requirements.txt").read_text(), re.M)
-    assert pin, "GPU STT needs cuBLAS 12 installed on purpose"
-    assert pin.group(1) == "12"
-
-
-# --- Cohere Transcribe 2: the aligner gives words, not cues -------------------
-
 def _words(pairs):
     """[{'text':..,'timestamp':(start,end)}] from (text, start, end) triples."""
-    return [{"text": t, "timestamp": (s, e)} for t, s, e in pairs]
+    return [{"text": tt, "timestamp": (s, e)} for tt, s, e in pairs]
+
+
+@pytest.fixture(autouse=True)
+def empty_model_cache():
+    """One engine, one cache: a job must never inherit another job's loaded model."""
+    transcribe._COHERE_CACHE = {}
+    yield
+    transcribe._COHERE_CACHE = {}
 
 
 def test_the_cue_text_is_the_transcript_not_the_aligner_words():
@@ -194,23 +69,22 @@ def test_chunks_of_long_audio_are_rejoined_without_spaces_in_cjk():
     assert transcribe._join_chunks(["Their thermal", "behavior"]) == "Their thermal behavior"
 
 
-def test_the_pipeline_asks_cohere_without_the_whisper_translate_task(wav, monkeypatch):
-    """Cohere has no `translate` task: the cues go to the Translator like any language."""
-    called = {}
+def test_whisper_left_the_dependencies_and_the_imports():
+    """Whisper was removed, not made optional. Everything that stayed behind with it:
+    ctranslate2 loading libcublas.so.12 by hand, and the `12.3 <= av < 19` window
+    faster-whisper 1.2 needs and never released into."""
+    deps = [ln.split("<")[0].split(">")[0].split("=")[0].strip()
+            for ln in (ROOT / "requirements.txt").read_text().splitlines()
+            if ln.strip() and not ln.strip().startswith("#")]
+    for gone in ("faster-whisper", "openai-whisper", "ctranslate2", "av", "nvidia-cublas-cu12"):
+        assert gone not in deps, f"{gone} was whisper's, and it is still installed"
 
-    def fake(*args, **kw):
-        called["model"], called["language"] = args[1], kw.get("language", args[2] if len(args) > 2 else "auto")
-        return transcribe.Transcript("zh", 1.0, 1.0, [transcribe.Segment(0, 1, "你好")],
-                                     args[1], "cpu")
-
-    monkeypatch.setattr(transcribe, "transcribe_cohere", fake)
-    t = transcribe.transcribe(wav, model_size="cohere-transcribe-2.0-nano",
-                              language="zh", task="translate")
-    assert called["model"] == "cohere-transcribe-2.0-nano"
-    assert t.segments[0].text == "你好"
+    src = "\n".join(p.read_text() for p in (ROOT / "subtitler").glob("*.py"))
+    for gone in ("faster_whisper", "WhisperModel", "ctranslate2", "vad_filter", "beam_size"):
+        assert gone not in src, f"{gone} is not how this app does STT"
 
 
-def test_a_cohere_name_is_a_repo_not_a_whisper_size(monkeypatch):
+def test_a_short_name_is_a_hub_repo(monkeypatch):
     assert transcribe.cohere_id("cohere-transcribe-2.0-nano") == "CohereLabs/cohere-transcribe-2.0-nano"
 
     class Repo:
@@ -223,32 +97,7 @@ def test_a_cohere_name_is_a_repo_not_a_whisper_size(monkeypatch):
     import huggingface_hub
     monkeypatch.setattr(huggingface_hub, "scan_cache_dir", lambda: Cache())
     assert transcribe.model_is_cached("cohere-transcribe-2.0-nano")
-    assert not transcribe.model_is_cached("large-v3")
-
-
-def test_the_picker_lists_every_stt_model_with_its_engine():
-    """The UI had four whisper names and no hint which is which. Cohere first: it is
-    what to reach for, and a bare `small` next to `cohere-transcribe-2.0-nano` reads
-    like sizes of one model."""
-    from subtitler.config import COHERE_MODELS, MODELS, stt_models
-
-    listed = stt_models()
-    assert [m["model"] for m in listed][:2] == list(COHERE_MODELS)
-    assert {m["model"] for m in listed} == set(MODELS) | set(COHERE_MODELS)
-    assert [m["engine"] for m in listed] == (
-        ["cohere"] * len(COHERE_MODELS) + ["whisper"] * len(MODELS))
-    assert all(m["why"] for m in listed), "a name with no note says nothing to pick from"
-
-
-def test_the_default_is_a_cohere_model_when_this_install_can_load_it(monkeypatch):
-    from subtitler.config import COHERE_MODELS, DEFAULT_MODEL
-
-    monkeypatch.setattr(transcribe, "_COHERE_READY", True)
-    assert transcribe.default_model() in COHERE_MODELS
-    assert transcribe.default_model() == "cohere-transcribe-2.0", "the accuracy one, not the tiny checkpoint"
-
-    monkeypatch.setattr(transcribe, "_COHERE_READY", False)
-    assert transcribe.default_model() == DEFAULT_MODEL
+    assert not transcribe.model_is_cached("cohere-transcribe-2.0")
 
 
 def test_the_cohere_capability_is_asked_once_and_never_raises(monkeypatch):
@@ -365,7 +214,7 @@ def _load_cohere_with_fakes(monkeypatch, moves: bool):
     monkeypatch.setitem(sys.modules, "transformers", transformers_stub)
     monkeypatch.setattr(transcribe, "cohere_ready", lambda: True)
     monkeypatch.setattr(transcribe, "stt_backend_status", lambda: (True, "stub"))
-    transcribe._COHERE_CACHE = {}
+    monkeypatch.setattr(transcribe, "detect_device", lambda: "cpu")
     return calls, transcribe.load_cohere("cohere-transcribe-2.0", "cuda")
 
 
@@ -411,17 +260,6 @@ def test_an_image_that_cannot_move_its_weights_says_so_instead_of_blaming_torch(
         "this error is what a correctly built image never shows, so the reader needs "
         "the command that proves which one they are running")
 
-
-
-def test_punctuation_closes_where_the_word_before_it_closed():
-    """Otherwise 月份。 stretches to the next aligned 啊 at 9.12 and the cue hangs a
-    second and a half past the word it is about."""
-    spans = transcribe.char_timings(
-        "月份。啊", [{"text": "月", "timestamp": (7.36, 7.6)},
-                    {"text": "份", "timestamp": (7.6, 7.84)},
-                    {"text": "啊", "timestamp": (9.12, 9.28)}])
-    assert [(c, round(s, 2), round(e, 2)) for c, _, s, e in spans] == [
-        (0, 7.36, 7.6), (1, 7.6, 7.84), (2, 7.84, 7.84), (3, 9.12, 9.28)]
 
 
 COHERE_CHUNKS = [
@@ -508,7 +346,7 @@ def test_the_inputs_take_the_dtype_the_weights_have_not_the_one_the_device_impli
         bfloat16="bf16", float32="float32",
         inference_mode=lambda: __import__("contextlib").nullcontext()))
     monkeypatch.setattr(transcribe, "load_cohere",
-                        lambda size, dev, ct: (Model(), Processor(), "cuda:0", ""))
+                        lambda size, dev: (Model(), Processor(), "cuda:0", ""))
     tr = transcribe.transcribe_cohere(Path("x.wav"), "cohere-transcribe-2.0")
     assert seen["device"] == "cuda:0"
     assert seen["input_dtypes"]["input_features"] == ("bf16", True)

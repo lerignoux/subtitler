@@ -1,17 +1,15 @@
-"""Local STT with faster-whisper (CTranslate2), or Cohere Transcribe 2 (transformers)."""
+"""Local STT: Cohere Transcribe 2 (transformers), with torchaudio for the word timings."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import (CHUNK_MINS, COHERE_MODELS, DEFAULT_MODEL, MODEL_DOWNLOAD_HINT,
-                     detect_device, stt_is_cohere)
+from .config import (CHUNK_MINS, DEFAULT_MODEL, MODEL_DOWNLOAD_HINT, STT_MODELS,
+                     detect_device, stt_model)
 from .media import (audio_duration, energy_profile, part_path, quiet_cuts, slice_audio)
 
-_MODEL_CACHE: dict[tuple[str, str, str], object] = {}
-# requested (model, device, compute_type) -> (used device, used compute_type, note)
-_DEVICE: dict[tuple[str, str, str], tuple[str, str, str]] = {}
+# (model, device) -> (model, processor, device the weights are actually on)
 _COHERE_CACHE: dict[tuple[str, str], tuple] = {}
 
 
@@ -32,49 +30,10 @@ class Transcript:
     device: str
 
 
-def load_model(model_size: str = DEFAULT_MODEL, device: str | None = None,
-               compute_type: str | None = None):
-    """Return (model, device, compute_type, note).
-
-    A GPU the container can see is not a GPU ctranslate2 can use: without cuBLAS it
-    raises "Library libcublas.so.12 is not found or cannot be loaded". That is an
-    image problem, so fall back to cpu/int8 and say so instead of failing the job.
-    """
-    from faster_whisper import WhisperModel
-
-    dev, ct = detect_device()
-    device = device or dev
-    compute_type = compute_type or ct
-    key = (model_size, device, compute_type)
-    if key in _DEVICE:
-        device, compute_type, note = _DEVICE[key]
-        return _MODEL_CACHE[(model_size, device, compute_type)], device, compute_type, note
-
-    note = ""
-    try:
-        try:
-            model = WhisperModel(model_size, device=device, compute_type=compute_type)
-        except (RuntimeError, ValueError) as e:
-            if device != "cuda":
-                raise
-            device, compute_type = "cpu", "int8"
-            note = str(e)
-            model = WhisperModel(model_size, device=device, compute_type=compute_type)
-    except Exception as e:
-        raise RuntimeError(f"could not load Systran/faster-whisper-{model_size}: {e} — "
-                           f"weights dir: {weights_dir()}. {MODEL_DOWNLOAD_HINT}") from e
-
-    _MODEL_CACHE[(model_size, device, compute_type)] = model
-    _DEVICE[key] = (device, compute_type, note)
-    return model, device, compute_type, note
-
-
 def release():
-    # Drop the cached STT model so the translation model can have the GPU: a 4B
-    # chat model plus whisper large-v3 does not fit the 12GB card, so the stages
-    # take turns. Weights stay in the HF cache, so the next job reloads them.
-    _MODEL_CACHE.clear()
-    _DEVICE.clear()
+    # Drop the cached STT model so the translation model can have the GPU: a 4B chat
+    # model plus a 2B transcriber does not fit a 12GB card, so the stages take turns.
+    # Weights stay in the HF cache, so the next job reloads them.
     _COHERE_CACHE.clear()
     try:
         import torch
@@ -83,14 +42,6 @@ def release():
             torch.cuda.empty_cache()
     except ImportError:
         pass
-
-
-def av_version() -> str:
-    try:
-        import av
-        return getattr(av, "__version__", "unknown")
-    except ImportError:
-        return "not installed"
 
 
 def weights_dir() -> str:
@@ -106,24 +57,22 @@ def weights_dir() -> str:
 
 
 def model_is_cached(model_size: str) -> bool:
-    """True when the faster-whisper weights are already in the HF cache."""
+    """True when the STT weights are already in the HF cache.
+
+    The stage message is the difference between "loading and transcribing" and
+    "downloading first", and a wrong answer there looks like a stalled download."""
     try:
         from huggingface_hub import scan_cache_dir
-    except ImportError:
-        return False
-    try:
-        if stt_is_cohere(model_size):
-            repo = model_size if "/" in model_size else f"CohereLabs/{model_size}"
-            return any(r.repo_id == repo for r in scan_cache_dir().repos)
-        return any(r.repo_id == f"Systran/faster-whisper-{model_size}"
-                   for r in scan_cache_dir().repos)
+
+        repo = cohere_id(model_size)
+        return any(r.repo_id == repo for r in scan_cache_dir().repos)
     except Exception:
         return False
 
 
 # ---------------------------------------------------------------------------
-# Cohere Transcribe 2: the ASR model that hears what whisper mishears, and that
-# times every word in the same pass (10ms). config.COHERE_MODELS names them.
+# Cohere Transcribe 2: the ASR engine, and the forced aligner that times every word
+# in the same pass (10ms). config.STT_MODELS names them.
 # ---------------------------------------------------------------------------
 
 def cohere_id(model_size: str) -> str:
@@ -164,11 +113,10 @@ def cohere_ready() -> bool:
 
 
 def default_model() -> str:
-    """What the UI preselects and `--model` uses when told nothing: the smaller
-    Cohere when this install can run it, whisper otherwise. First key of
-    config.COHERE_MODELS is the one offered as the default, by design CPU-friendly.
-    """
-    return next(iter(COHERE_MODELS)) if cohere_ready() else DEFAULT_MODEL
+    """What the UI preselects and what `--model` uses when told nothing. There is one
+    engine now, so it is the first name in config.STT_MODELS, by design the one that
+    runs anywhere."""
+    return stt_model(DEFAULT_MODEL)
 
 
 def stt_backend_status() -> tuple[bool, str]:
@@ -230,9 +178,9 @@ def transformers_version() -> str:
         return f"{e} (installed but not importable)"
 
 
-def load_cohere(model_size: str, device: str | None = None, compute_type: str | None = None):
+def load_cohere(model_size: str, device: str | None = None):
     """Return (model, processor, device, dtype_note). CPU by default: the nano runs
-    87s of audio in under 30s on 8 cores, and the GPU is Whisper's to use."""
+    87s of audio in under 30s on 8 cores, and the GPU is worth its RAM elsewhere."""
     if not cohere_ready():
         raise RuntimeError(
             f"the {model_size} STT model is not in transformers {transformers_version()}: "
@@ -260,7 +208,7 @@ def load_cohere(model_size: str, device: str | None = None, compute_type: str | 
             "the release that has cohere_asr_v2)"
         ) from e
 
-    dev, _ = detect_device()
+    dev = detect_device()
     device = device or dev
     key = (model_size, device)
     if key in _COHERE_CACHE:
@@ -401,7 +349,7 @@ def char_timings(text: str, chunks: list[dict]) -> list[tuple[int, int, float, f
 
 def cues_from_alignment(text: str, chunks: list[dict]) -> list[Segment]:
     """Word timestamps (10ms) into cues: cut on a pause, a sentence end, or when the
-    cue is too long to read. Whisper segments arrive pre-split; the aligner does not."""
+    cue is too long to read. An engine that hands back whole sentences does not."""
     cues: list[Segment] = []
     span = [0, 0, 0.0, 0.0]        # char start, char end, t start, t end of the cue
     started = False
@@ -494,9 +442,8 @@ def moved_to_dtype(inputs, dtype):
 
 
 def transcribe_cohere(audio: Path, model_size: str, language: str = "auto",
-                      device: str | None = None, compute_type: str | None = None,
-                      progress=None) -> Transcript:
-    model, processor, device, note = load_cohere(model_size, device, compute_type)
+                      device: str | None = None, progress=None) -> Transcript:
+    model, processor, device, note = load_cohere(model_size, device)
     import torch
 
     lang = None if language in (None, "auto") else language
@@ -540,25 +487,19 @@ def transcribe_cohere(audio: Path, model_size: str, language: str = "auto",
 
 
 def transcribe(audio: Path, model_size: str = DEFAULT_MODEL, language: str = "auto",
-               task: str = "transcribe", device: str | None = None,
-               compute_type: str | None = None, beam_size: int = 5, vad: bool = True,
-               progress=None) -> Transcript:
+               device: str | None = None, progress=None) -> Transcript:
     """Run STT on a wav file, one sitting at a time when it is short enough.
 
-    `language`: ISO code or 'auto'. `task`: 'transcribe' or 'translate' (whisper
-    translate always outputs English).
+    `language`: ISO code or 'auto'; the transcript is always verbatim in the audio's
+    own language, so a job that wants another one puts the cues through the Translator.
 
     A long recording is cut at a silence and gone through part by part, then joined
     back together: `transcribe_in_parts`.
     """
+    model = stt_model(model_size)      # a whisper name is an error that says what to use
+
     def engine(part: Path, part_progress=None) -> Transcript:
-        # Cohere's transcript is always verbatim in the audio's own language: there is
-        # no translate task, the cues go to the Translator like any other language.
-        if stt_is_cohere(model_size):
-            return transcribe_cohere(part, model_size, language, device, compute_type,
-                                     part_progress)
-        return transcribe_whisper(part, model_size, language, task, device, compute_type,
-                                  beam_size, vad, part_progress)
+        return transcribe_cohere(part, model, language, device, part_progress)
 
     if CHUNK_MINS > 0:
         total = audio_duration(audio)
@@ -606,9 +547,7 @@ def merge_parts(parts: list[tuple[float, Transcript]]) -> Transcript:
         for s in part.segments:
             segments.append(Segment(round(s.start + offset, 3), round(s.end + offset, 3), s.text))
     languages = [p.language for _, p in parts if p.language not in ("", "auto", None)]
-    if not languages:
-        languages = [parts[0][1].language]
-    language = Counter(languages).most_common(1)[0][0] if languages else parts[0].language
+    language = Counter(languages).most_common(1)[0][0] if languages else parts[0][1].language
     return Transcript(
         language=language,
         language_probability=round(sum(p.language_probability for _, p in parts) / len(parts), 3),
@@ -621,46 +560,3 @@ def merge_parts(parts: list[tuple[float, Transcript]]) -> Transcript:
 
 def total_duration(parts: list[tuple[float, Transcript]]) -> float:
     return max((offset + p.duration for offset, p in parts), default=0.0)
-
-
-def transcribe_whisper(audio: Path, model_size: str, language: str = "auto",
-                       task: str = "transcribe", device: str | None = None,
-                       compute_type: str | None = None, beam_size: int = 5,
-                       vad: bool = True, progress=None) -> Transcript:
-    model, device, compute_type, note = load_model(model_size, device, compute_type)
-
-    kwargs = dict(
-        language=None if language in (None, "auto") else language,
-        task=task,
-        beam_size=beam_size,
-        vad_filter=vad,
-        vad_parameters=dict(min_silence_duration_ms=500),
-    )
-
-    try:
-        segments_iter, info = model.transcribe(str(audio), **kwargs)
-
-        segments: list[Segment] = []
-        for s in segments_iter:
-            segments.append(Segment(round(s.start, 3), round(s.end, 3), s.text.strip()))
-            if progress:
-                progress(s.end, info.duration or 0)
-    except TypeError as e:
-        # faster-whisper 1.2 only works with av >= 12.3 and < 19 (see requirements.txt)
-        if "metadata_errors" in str(e):
-            raise RuntimeError(
-                "incompatible av/faster-whisper pair: faster-whisper 1.2 calls "
-                "av.open(metadata_errors=...), which needs 12.3 <= av < 19 "
-                f"(av 19 removed it), installed av is {av_version()}. "
-                "Rebuild with the pinned requirements.txt"
-            ) from e
-        raise
-
-    return Transcript(
-        language=info.language,
-        language_probability=round(info.language_probability, 3),
-        duration=round(info.duration or 0, 3),
-        segments=segments,
-        model=model_size,
-        device=f"{device}/{compute_type}" + (f" (fallback: {note})" if note else ""),
-    )

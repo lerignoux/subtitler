@@ -3,8 +3,11 @@ name = "subtitler"
 version = "0.1.0"
 description = "Local video/audio -> subtitles (SRT/VTT/JSON) or burned-in captions"
 requires-python = ">=3.10"
+# The web service only: the STT engine needs the exact torch/torchaudio pair, and
+# those come from one index (TORCH_INDEX), so the real list is requirements.txt and
+# it must be installed first. A package installed with `pip install -e .` alone can
+# transcribe nothing, and says so rather than loading a model that is not there.
 dependencies = [
-    "faster-whisper>=1.1.0",
     "fastapi>=0.115",
     "uvicorn>=0.30",
     "python-multipart>=0.0.12",

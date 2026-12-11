@@ -1,7 +1,7 @@
 # Two services: the app, and llama.cpp serving the translator. `docker compose up`
 # starts both; .env says which translator backend the app talks to (MT_BACKEND) and
 # where the weights live. The translator runs in its own process because a
-# 19.5 GB GGUF is not going onto the GPU whisper is using, and its own container
+# 19.5 GB GGUF is not going onto the GPU the transcriber is using, and its own container
 # does not care which machine it is on.
 #
 #   docker compose up -d

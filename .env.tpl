@@ -16,7 +16,7 @@ COMPOSE_PROFILES=hy-mt3
 HY_MT3_FILE=Hy-MT3-30B-A3B-Q4_K_M.gguf
 
 # Where the weights live on THIS machine, mounted into the containers:
-#   ~/models/subtitler/hf       whisper + Cohere Transcribe weights, and the in-process Qwen (HF_HOME)
+#   ~/models/subtitler/hf       STT + translator weights, and the in-process Qwen (HF_HOME)
 #   ~/models/subtitler/hy-mt3   the Hy-MT3 GGUFs (subtitler mt get 7b|30b)
 # Both lines are commented out to use those defaults, which use ~ — the home of
 # whoever runs compose. Uncomment only to put them somewhere else, and then use an

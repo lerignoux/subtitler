@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .config import (AUDIO_LANGS, COHERE_MODELS, DEFAULT_MODEL, MODELS, SUB_LANGS,
+from .config import (AUDIO_LANGS, CHUNK_MINS, DEFAULT_MODEL, STT_MODELS, SUB_LANGS,
                      cuda_status, detect_device, stt_models)
 from .translate import is_served, ready as translator_ready
 from .translate import model_id as translator_id
@@ -24,9 +24,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-o", "--out", default=None, help="output dir (default: next to input)")
     p.add_argument("-m", "--model", default=default_model(),
                    choices=[m["model"] for m in stt_models()],
-                   help=f"STT model: a Cohere Transcribe 2 name (recommended: "
-                        f"{', '.join(COHERE_MODELS)}), or a whisper size "
-                        f"({', '.join(MODELS)}); default {default_model()}")
+                   help="STT model to transcribe with (default: the one that runs "
+                        "anywhere)")
     p.add_argument("-l", "--language", default="auto", choices=AUDIO_LANGS,
                    help="spoken language (default auto-detect)")
     p.add_argument("-s", "--sub-lang", default=None, choices=SUB_LANGS,
@@ -39,10 +38,6 @@ def build_parser() -> argparse.ArgumentParser:
                    help="use a running subtitler server for STT: extracts the audio locally, "
                         "uploads only that, then muxes/burns locally (for files too big for the browser)")
     p.add_argument("--device", default=None, choices=["cuda", "cpu"])
-    p.add_argument("--compute-type", default=None,
-                   choices=["float16", "bfloat16", "int8", "int8_float16", "float32"])
-    p.add_argument("--beam-size", type=int, default=5)
-    p.add_argument("--no-vad", action="store_true", help="disable voice activity detection")
     p.add_argument("--keep-audio", action="store_true", help="keep the extracted wav")
     p.add_argument("--mt-model", default=None, metavar="ID",
                    help="translator for non-verbatim output (default: the model in config.py)")
@@ -159,12 +154,12 @@ def main(argv: list[str] | None = None) -> int:
         return _mt(argv[1:])
 
     if argv and argv[0] == "info":
-        dev, ct = detect_device()
+        dev = detect_device()
         translator_state = ("served and reachable" if is_served() and translator_ready()
                             else "served, not reachable" if is_served()
                             else "weights cached" if translator_ready()
                             else "weights not downloaded")
-        print(f"device: {dev}/{ct}")
+        print(f"device: {dev}")
         gpu_ok, gpu_reason = cuda_status()
         if not gpu_ok:
             print(f"  gpu: {gpu_reason}")
@@ -188,6 +183,9 @@ def main(argv: list[str] | None = None) -> int:
                   "but cannot run (the 5.27 release has the model type; this image "
                   "has an older transformers, or one that cannot be imported)")
         print(f"  weights in: {weights_dir()} (set HF_HOME to move them)")
+        print(f"audio chunks: "
+              + ("whole recording, one batch" if CHUNK_MINS <= 0
+                 else f"{CHUNK_MINS:g} min, cut at a silence (SUBTITLER_CHUNK_MINS)"))
         print(f"audio languages: {', '.join(AUDIO_LANGS)}")
         print(f"subtitle languages: {', '.join(SUB_LANGS)}")
         print(f"translator: {translator_id()} ({translator_state})")
@@ -229,8 +227,7 @@ def main(argv: list[str] | None = None) -> int:
                 res = run(
                     src, out_dir=args.out, model=args.model, audio_lang=args.language,
                     sub_lang=args.sub_lang, formats=formats, burn_in=args.burn, mux=args.mux,
-                    device=args.device, compute_type=args.compute_type,
-                    beam_size=args.beam_size, vad=not args.no_vad,
+                    device=args.device,
                     keep_audio=args.keep_audio,
                     translate_model=args.mt_model, translate_context=args.mt_context,
                     translate_server=args.mt_server,

@@ -36,8 +36,8 @@ def server(tmp_path, monkeypatch):
                 path.write_text('{"segments": []}', encoding="utf-8")
             files[fmt] = path
         return Result(source=src, out_dir=out_dir, language="fr", language_probability=0.9,
-                      subtitle_language="fr", duration=2.0, model=kwargs.get("model", "small"),
-                      device="cpu/int8", files=files, elapsed=1.0)
+                      subtitle_language="fr", duration=2.0, model=kwargs.get("model", "cohere-transcribe-2.0"),
+                      device="cpu", files=files, elapsed=1.0)
 
     monkeypatch.setattr(api, "run", fake_run)
 
@@ -59,7 +59,7 @@ def server(tmp_path, monkeypatch):
 
 def test_only_the_extracted_opus_is_uploaded(sample_video, tmp_path, server):
     url, uploads = server
-    process(sample_video, server=url, out_dir=tmp_path, model="small", formats=["srt"])
+    process(sample_video, server=url, out_dir=tmp_path, model="cohere-transcribe-2.0", formats=["srt"])
 
     name, size = uploads[0]
     assert name.endswith(".opus"), name
@@ -68,13 +68,13 @@ def test_only_the_extracted_opus_is_uploaded(sample_video, tmp_path, server):
 
 def test_the_temporary_opus_is_cleaned_up(sample_video, tmp_path, server):
     url, _ = server
-    process(sample_video, server=url, out_dir=tmp_path, model="small", formats=["srt"])
+    process(sample_video, server=url, out_dir=tmp_path, model="cohere-transcribe-2.0", formats=["srt"])
     assert list(tmp_path.glob("*.opus")) == []
 
 
 def test_subtitles_come_back_and_mux_locally(sample_video, tmp_path, server):
     url, _ = server
-    res = process(sample_video, server=url, out_dir=tmp_path, model="small",
+    res = process(sample_video, server=url, out_dir=tmp_path, model="cohere-transcribe-2.0",
                   formats=["srt", "vtt"], mux=True)
 
     assert "Bonjour le monde" in res.files["srt"].read_text(encoding="utf-8")
@@ -96,7 +96,7 @@ def test_burn_is_done_with_the_local_ffmpeg(sample_video, tmp_path, server, monk
                         lambda video, srt, out, style=None: calls.append((video, srt, out)) or out)
 
     url, _ = server
-    res = process(sample_video, server=url, out_dir=tmp_path, model="small", burn_in=True)
+    res = process(sample_video, server=url, out_dir=tmp_path, model="cohere-transcribe-2.0", burn_in=True)
     assert res.burned == tmp_path / f"{sample_video.stem}.subbed.mkv"
     assert calls == [(sample_video.resolve(), res.files["srt"], res.burned)]
 
@@ -108,7 +108,7 @@ def test_server_side_failure_becomes_a_remote_error(sample_video, tmp_path, serv
     monkeypatch.setattr(api, "run", boom)
     url, _ = server
     with pytest.raises(RemoteError, match="no audio stream"):
-        process(sample_video, server=url, out_dir=tmp_path, model="small")
+        process(sample_video, server=url, out_dir=tmp_path, model="cohere-transcribe-2.0")
 
 
 def test_server_must_be_a_full_url(sample_video, tmp_path):
@@ -123,6 +123,6 @@ def test_unreachable_server_reports_the_url(sample_video, tmp_path):
 
 def test_mux_always_requests_an_srt(sample_video, tmp_path, server):
     url, _ = server
-    res = process(sample_video, server=url, out_dir=tmp_path, model="small",
+    res = process(sample_video, server=url, out_dir=tmp_path, model="cohere-transcribe-2.0",
                   formats=["vtt"], mux=True)
     assert res.files["srt"].exists()

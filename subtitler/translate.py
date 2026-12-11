@@ -11,7 +11,7 @@ Two ways to reach the translator, sharing everything but the loading:
 
 * in-process: transformers + torch, weights in this container (Qwen3-4B, ~8GB
   in bf16). Nothing else to run, but the image carries torch and the weights
-  want the GPU that Whisper is using.
+  want the GPU the transcriber is using.
 * served: `SUBTITLER_MT_SERVER` points at any OpenAI-compatible
   `/v1/chat/completions` (llama.cpp's llama-server, vLLM, SGLang). The weights
   live in another process or another machine, so the model can be much bigger

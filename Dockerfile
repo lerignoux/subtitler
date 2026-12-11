@@ -33,17 +33,16 @@ COPY requirements.txt pyproject.toml README.md ./
 COPY subtitler/ ./subtitler/
 COPY tests/ ./tests/
 
-# One requirements.txt: STT, torch/cuBLAS and the translator are all in, because a CPU
-# whisper is not accurate enough for the languages this project exists for.
+# One requirements.txt: the STT engine, its torch pair and the translator are all in.
+# There is no CPU-only variant to install: the image always gets the CUDA build.
 
-# The Cohere Transcribe 2 STT models need the model type `cohere_asr_v2`, and
-# transformers 5.27.0 is the release that has it: it was on git main when this project
-# started, and it has since shipped, so the release install in requirements.txt *is*
-# the Cohere build. No git (this image's network cannot even apt-install it:
-# "Unable to locate package git"), no --no-deps, no second transformers to fight with
-# the first.
+# The STT engine is the model type `cohere_asr_v2`, and transformers 5.27.0 is the
+# release that has it: it was on git main when this project started, and it has since
+# shipped, so the release install in requirements.txt *is* the STT build. No git (this
+# image's network cannot even apt-install it: "Unable to locate package git"), no
+# --no-deps, no second transformers to fight with the first.
 #
-# WITH_COHERE_MAIN=1 is the opt-in for a Cohere model that has not been released yet.
+# WITH_COHERE_MAIN=1 is the opt-in for an STT model newer than that release.
 # Its steps are chained with && on purpose: a build that cannot get git must fail, not
 # quietly keep the release the way the layer that `;`-separated these did.
 #
@@ -61,10 +60,9 @@ ARG DEBUG=0
 # lines. torch 2.11 on PyPI is the cu130 build, and a torchaudio built for another line
 # dies at call time with
 #   Could not load this library: .../torchaudio/lib/libtorchaudio.so
-# which is the Cohere Engines' word aligner -- several GB into a job.
+# which is the STT engine's word aligner -- several GB into a job.
 #
-# cu128 is the variant here because ctranslate2 loads libcublas.so.12 by name (see the
-# LD_LIBRARY_PATH at the bottom). Another CUDA line: --build-arg
+# cu128 is the line these machines run on. Another one: --build-arg
 # TORCH_INDEX=https://download.pytorch.org/whl/cu130, and keep TORCH_VERSION
 # identical to the torch/torchaudio pins in requirements.txt.
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cu128
@@ -88,7 +86,7 @@ RUN --mount=type=cache,target=/root/.cache/uv set -e; \
     fi; \
     python -c "import transformers; \
 from transformers.models.auto.modeling_auto import MODEL_MAPPING_NAMES as M; \
-assert 'cohere_asr_v2' in M, M; print('cohere_asr_v2 on transformers', transformers.__version__)"
+assert 'cohere_asr_v2' in M, M; print('stt engine cohere_asr_v2 on transformers', transformers.__version__)"
 
 RUN --mount=type=cache,target=/root/.cache/uv if [ "$DEBUG" = "1" ]; then \
       uv pip install pytest httpx pyyaml; \
@@ -101,8 +99,8 @@ COPY tools/ ./tools/
 # ffmpeg.wasm for the browser (31MB). Skipped when web/vendor is already on disk.
 RUN if [ ! -f web/vendor/ffmpeg/core/dist/esm/ffmpeg-core.wasm ]; then ./tools/fetch_wasm.sh; fi
 
-# Where uv pip put the nvidia wheels. torch >= 2.15 ships CUDA 13 (libcublas.so.13),
-# the wrong soname for ctranslate2, so cuBLAS 12 comes from requirements.txt.
+# Where uv pip put the nvidia wheels: torch's own CUDA libraries, which the venv wheel
+# does not add to the loader path on its own.
 ENV LD_LIBRARY_PATH=/app/.venv/lib/python3.12/site-packages/nvidia/cublas/lib
 ENV HF_HOME=/app/models \
     SUBTITLER_HOST=0.0.0.0 \

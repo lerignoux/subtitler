@@ -1,23 +1,11 @@
-# One dependency set, and it needs a GPU: there is no CPU-only variant and no
-# optional "translate" extra. faster-whisper, ctranslate2 and torch all want cuBLAS 12
-# at the version ctranslate2 was built against, and PyPI's linux torch IS the CUDA
-# build — the version pair below is the only thing that has to be pinned in step.
+# One dependency set: no CPU-only variant, no optional "translate" extra, nothing a
+# second file can leave out of the image. PyPI's linux `torch` IS a CUDA build, so the
+# pair below is the thing that has to travel in step, and the image installs it from
+# one PyTorch index (TORCH_INDEX) rather than letting a resolver mix two CUDA lines.
 #
-# The image installs this file (Dockerfile), then replaces transformers with git main
-# (--no-deps: that is what keeps main from pulling its own torch over this pair).
-# Removing transformers from here is how that second install ships bare Python with no
-# regex, tokenizers or safetensors.
-
-# --- STT -------------------------------------------------------------------------
-faster-whisper>=1.1.0
-# faster-whisper 1.2 calls av.open(..., metadata_errors="ignore") but only declares
-# av>=11. That kwarg landed in av 12.3 and av 19.0.0 removed it (metadata is always
-# utf-8/surrogateescape now), and faster-whisper has had no release since, so the
-# working window is 12.3 <= av < 19.
-av>=12.3,<19
-# ctranslate2 dlopen()s libcublas.so.12 by name: a slim image has nothing providing
-# it, and torch >= 2.15 ships CUDA 13 (libcublas.so.13), so nothing else does either.
-nvidia-cublas-cu12>=12.4,<13
+# Whisper (faster-whisper, ctranslate2, av) used to be here. It is gone: Cohere
+# Transcribe 2 hears what whisper mishears and times the words in the same pass, so
+# there is no second engine to keep in step any more.
 
 # --- torch, and the pair it has to travel with ------------------------------------
 # Exact pins, same version for both, and read this before bumping either number:
@@ -31,12 +19,12 @@ nvidia-cublas-cu12>=12.4,<13
 #     that was never published to PyPI. A range pin picks it next to torch 2.11.0 and
 #     the aligner dies at dlopen:
 #       libtorchaudio.so: undefined symbol: torch_exception_get_what_without_backtrace
-#     `subtitler info` prints an aligner: line, and the Dockerfile probe imports
+#     `subtitler info` prints a stt deps: line, and the Dockerfile probe imports
 #     forced_align so a build cannot ship this again.
 torch==2.11.0
 torchaudio==2.11.0
 
-# --- decoding the audio the Engines are given -------------------------------------
+# --- decoding the audio the engine is given ---------------------------------------
 # The pipeline hands transformers a file path, and `load_audio` (used by
 # `apply_transcription_request`) decodes it with these two. Neither is declared by
 # transformers, and `transformers` does not say which extra they are in; soxr also
@@ -46,10 +34,10 @@ torchaudio==2.11.0
 soundfile>=0.12
 soxr>=0.5
 
-# --- the translator, and the Cohere Transcribe 2 Engines ---------------------------
-# 5.27 is the release that added the cohere_asr_v2 model type; below it the Cohere
-# Engines are listed and cannot run. translate.py works on 4.57 up, hence no upper
-# pin beyond the major.
+# --- the translator, and the STT engine --------------------------------------------
+# 5.27 is the release that added the cohere_asr_v2 model type; below it the STT engine
+# is listed and cannot run. translate.py works on 4.57 up, hence no upper pin beyond
+# the major.
 transformers>=5.27,<6
 # apply_chat_template renders the model's chat template; transformers does not
 # declare it and fails with "apply_chat_template requires jinja2".

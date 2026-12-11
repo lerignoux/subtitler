@@ -8,9 +8,10 @@ then that text written out or burned into the video.
 ### Speech in
 
 **Engine (ASR engine)**:
-A model that turns audio into timed text. The picker offers two families: Whisper
-(faster-whisper, CTranslate2) and Cohere Transcribe 2 (transformers), each listed
-with what it is good at; `subtitler info` prints them and the default.
+A model that turns audio into timed text. One family today — Cohere Transcribe 2
+(transformers) — listed in sizes, each with what it is good at; `subtitler info`
+prints them and the default. Whisper was the other one, and `-m large-v3` is refused
+by name, the error listing the sizes there are.
 _Avoid_: backend, STT model, service, recognizer
 
 **Audio language**:
@@ -35,8 +36,18 @@ Per-word (start, end) an Engine returns for its own Transcript — 10 ms steps i
 Cohere Transcribe 2. These say when someone spoke; they are where a Cue may end.
 _Avoid_: forced alignment (the technique, not the output)
 
+**Part**:
+One piece of a long recording, transcribed on its own and stitched back afterwards.
+_Avoid_: chunk (the knob is the Part length, `SUBTITLER_CHUNK_MINS`, but the piece is a
+Part), segment (a Part of audio is not a Segment of text)
+
+**Cut point**:
+The place a long recording is split, chosen at a silence so no Part boundary falls
+between two words of one sentence.
+
 **Chunk**:
-One window of audio handed to a single Engine call, sized to the largest the Engine can take.
+The window of audio a single Engine call is given — one Part for a long recording, the
+whole recording for a short one. `SUBTITLER_CHUNK_MINS` is how big that window is.
 
 **Transcript text**:
 The words the Engine heard, read out of its own output. The Aligner's per-word
@@ -71,7 +82,8 @@ _Avoid_: truncate, cut
 
 **Translate (verb)**:
 Rewriting a Segment into another Subtitle language with a translation model.
-_Avoid_: Whisper's own `translate` task, which only ever produces English and is not machine translation
+_Avoid_: a transcriber's own `translate` task: it only ever produced English and was
+ASR rather than translation, so the pipeline has no such thing
 
 ### Translating
 
@@ -82,7 +94,7 @@ _Avoid_: translation model, MT, NLLB (that was the one we dropped)
 
 **In-process Translator**:
 A Translator loaded into this process (transformers + torch): nothing else to run,
-but its weights want the GPU an Engine is using, and the two take turns on it.
+but its weights want the GPU the Engine is using, and the two take turns on it.
 
 **Served Translator**:
 A Translator answering over HTTP from another process or machine (llama.cpp's

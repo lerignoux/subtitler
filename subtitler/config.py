@@ -46,6 +46,11 @@ def stt_is_cohere(model: str) -> bool:
 # which extracts the audio locally instead of shipping the whole video.
 MAX_UPLOAD_BYTES = int(os.environ.get("SUBTITLER_MAX_UPLOAD", 1024 ** 3))
 
+# How long a piece of audio goes to the transcriber at a time, in minutes. One batch
+# for a 2 h recording is how the GPU runs out of memory; the cut is made at a silence,
+# so a part boundary is never a cut word. 0 sends the whole recording in one batch.
+CHUNK_MINS = float(os.environ.get("SUBTITLER_CHUNK_MINS", 30))
+
 # Audio languages we care about (whisper supports ~100, we expose these + auto)
 AUDIO_LANGS = ["auto", "fr", "zh", "en", "ja", "es"]
 

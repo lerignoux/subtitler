@@ -7,6 +7,11 @@ import shutil
 import subprocess
 from pathlib import Path
 
+try:                       # stdlib, C speed; gone in 3.13, hence the fallback in _rms
+    import audioop as _AUDIOOP
+except ModuleNotFoundError:
+    _AUDIOOP = None
+
 FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".flv", ".ts", ".m4v", ".wmv", ".ogv"}
@@ -103,3 +108,119 @@ def extract_audio(path: Path, out_wav: Path) -> Path:
 def output_path_for(src: Path, out_dir: Path, suffix: str, ext: str) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     return out_dir / f"{src.stem}{suffix}{ext}"
+
+
+def audio_duration(path: Path) -> float:
+    """Seconds of audio in the file (ffprobe, no decode)."""
+    p = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
+         "default=noprint_wrappers=1:nokey=1", str(path)],
+        capture_output=True, text=True)
+    try:
+        return float(p.stdout.strip())
+    except ValueError:
+        raise RuntimeError(f"could not read the length of {path}: "
+                           f"{p.stderr.strip() or 'ffprobe answered nothing'}")
+
+
+def _rms(fragment: bytes) -> float:
+    """Loudness of a PCM16 block, 0..1. audioop is C speed and stdlib; the fallback is
+    for a python built without it."""
+    if _AUDIOOP is not None:
+        return _AUDIOOP.rms(fragment, 2) / 32768.0
+    import struct
+    n = len(fragment) // 2
+    if not n:
+        return 0.0
+    return (sum(v * v for v in struct.unpack(f"<{n}h", fragment[: 2 * n])) / n) ** 0.5 / 32768.0
+
+
+def energy_profile(path: Path, block_ms: int = 50) -> tuple[float, list[float]]:
+    """How loud the audio is, per block: (seconds per block, [0..1 per block]).
+
+    A 2 h recording is 230 M samples, and this only decides where to cut, so it is read
+    block by block: the profile of 2 h is 144 k floats, the file never is.
+    """
+    import wave
+    with wave.open(str(path), "rb") as w:
+        sr, channels, width = w.getframerate(), w.getnchannels(), w.getsampwidth()
+        if channels != 1 or width != 2:
+            raise RuntimeError(
+                f"{path.name}: expected the 16 kHz mono pcm16 wav this pipeline makes, "
+                f"got {channels} channel {width * 8}-bit")
+        block = max(int(round(sr * block_ms / 1000)), 1)
+        levels = []
+        while True:
+            frames = w.readframes(block)
+            if not frames:
+                break
+            levels.append(_rms(frames))
+    return block / sr, levels
+
+
+def quiet_point(levels: list[float], block_secs: float, lo: float, hi: float,
+                target: float) -> float:
+    """The quietest second-long stretch in [lo, hi] seconds, closest to `target` when
+    two sound alike.
+
+    The window is a second, not a sample: a 20 ms click reads as silence and is the
+    worst place to cut a word in half.
+    """
+    if not levels:
+        return target
+    span = max(int(round(1.0 / block_secs)), 1)
+    lo_b, hi_b = int(lo / block_secs), int(hi / block_secs)
+    if hi_b - lo_b < span:
+        return target
+    total, running, best, best_at = 0.0, 0.0, None, target
+    for i in range(lo_b, min(hi_b, len(levels))):
+        running += levels[i]
+        if i - lo_b >= span:
+            running -= levels[i - span]
+        if i - lo_b + 1 >= span:
+            mean = running / span
+            start = (i - span + 1) * block_secs
+            if best is None or mean < best - 1e-9 or (
+                    abs(start - target) < abs(best_at - target) and mean < best + 1e-9):
+                best, best_at = mean, start
+    return best_at
+
+
+def quiet_cuts(total: float, levels: list[float], block_secs: float, chunk_secs: float,
+               drift_secs: float = 120.0, min_secs: float | None = None) -> list[float]:
+    """Cut points for a long recording: `chunk_secs` apart, moved to the quietest
+    stretch within `drift_secs` of the target so a cut does not land mid-word.
+
+    A part shorter than a quarter of the plan is not worth a part: the last cut is
+    dropped rather than leaving a stub at the end of the recording.
+    """
+    if min_secs is None:
+        min_secs = max(10.0, chunk_secs / 4)
+    cuts: list[float] = []
+    target = float(chunk_secs)
+    while target <= total - min_secs:
+        floor = (cuts[-1] if cuts else 0.0) + min_secs
+        lo, hi = max(target - drift_secs, floor), min(target + drift_secs, total - min_secs)
+        if hi <= lo:
+            break
+        cuts.append(quiet_point(levels, block_secs, lo, hi, target))
+        target = cuts[-1] + chunk_secs
+    return cuts
+
+
+def part_path(audio: Path, n: int) -> Path:
+    """Where chunk n of the audio lives, next to it and as hidden as it is."""
+    return audio.parent / f"{audio.name}.part{n:02d}.wav"
+
+
+def slice_audio(src: Path, start: float, end: float, dst: Path) -> Path:
+    """Seconds [start, end) of a wav, re-cut at those marks (fast seek: the input is
+    PCM, so ffmpeg can jump to the byte)."""
+    check_ffmpeg()
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [FFMPEG, "-y", "-loglevel", "error", "-ss", f"{start:.3f}",
+           "-t", f"{end - start:.3f}", "-i", str(src), "-c:a", "pcm_s16le", str(dst)]
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode != 0 or not dst.exists() or dst.stat().st_size == 0:
+        raise RuntimeError(f"could not cut {src.name} at {start}-{end}: {p.stderr.strip()[-400:]}")
+    return dst

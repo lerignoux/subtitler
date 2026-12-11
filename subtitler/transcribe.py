@@ -5,8 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import (COHERE_MODELS, DEFAULT_MODEL, MODEL_DOWNLOAD_HINT, detect_device,
-                     stt_is_cohere)
+from .config import (CHUNK_MINS, COHERE_MODELS, DEFAULT_MODEL, MODEL_DOWNLOAD_HINT,
+                     detect_device, stt_is_cohere)
+from .media import (audio_duration, energy_profile, part_path, quiet_cuts, slice_audio)
 
 _MODEL_CACHE: dict[tuple[str, str, str], object] = {}
 # requested (model, device, compute_type) -> (used device, used compute_type, note)
@@ -542,15 +543,90 @@ def transcribe(audio: Path, model_size: str = DEFAULT_MODEL, language: str = "au
                task: str = "transcribe", device: str | None = None,
                compute_type: str | None = None, beam_size: int = 5, vad: bool = True,
                progress=None) -> Transcript:
-    """Run STT on a wav file.
+    """Run STT on a wav file, one sitting at a time when it is short enough.
 
     `language`: ISO code or 'auto'. `task`: 'transcribe' or 'translate' (whisper
     translate always outputs English).
+
+    A long recording is cut at a silence and gone through part by part, then joined
+    back together: `transcribe_in_parts`.
     """
-    if stt_is_cohere(model_size):
+    def engine(part: Path, part_progress=None) -> Transcript:
         # Cohere's transcript is always verbatim in the audio's own language: there is
         # no translate task, the cues go to the Translator like any other language.
-        return transcribe_cohere(audio, model_size, language, device, compute_type, progress)
+        if stt_is_cohere(model_size):
+            return transcribe_cohere(part, model_size, language, device, compute_type,
+                                     part_progress)
+        return transcribe_whisper(part, model_size, language, task, device, compute_type,
+                                  beam_size, vad, part_progress)
+
+    if CHUNK_MINS > 0:
+        total = audio_duration(audio)
+        block_secs, levels = energy_profile(audio)
+        cuts = quiet_cuts(total, levels, block_secs, CHUNK_MINS * 60)
+        if cuts:
+            return transcribe_in_parts(audio, total, cuts, engine, progress)
+    return engine(audio, progress)
+
+
+def transcribe_in_parts(audio: Path, total: float, cuts: list[float], engine,
+                        progress=None) -> Transcript:
+    """One part at a time, each cut made in a silence, and the clock put back after.
+
+    The parts are cut from the wav with ffmpeg rather than in memory so the machine
+    never holds the whole recording, the engine, and one part's worth of activations
+    at once; and each part is deleted as soon as its cues are in, so the disk stays
+    the only place a 2 h recording exists.
+    """
+    bounds = [0.0] + list(cuts) + [float(total)]
+    parts = []
+    for n in range(len(bounds) - 1):
+        start, end = bounds[n], bounds[n + 1]
+        part = part_path(audio, n)
+        slice_audio(audio, start, end, part)
+        try:
+            def at(done: float, _total: float, start=start) -> None:
+                if progress:
+                    progress(start + done, total)
+            parts.append((start, engine(part, at)))
+        finally:
+            part.unlink(missing_ok=True)
+        if progress:
+            progress(end, total)
+    return merge_parts(parts)
+
+
+def merge_parts(parts: list[tuple[float, Transcript]]) -> Transcript:
+    """One Transcript out of the parts: the cues move back to where their part sits in
+    the recording, and the language is whatever most of the parts agreed it was."""
+    from collections import Counter
+
+    segments: list[Segment] = []
+    for offset, part in parts:
+        for s in part.segments:
+            segments.append(Segment(round(s.start + offset, 3), round(s.end + offset, 3), s.text))
+    languages = [p.language for _, p in parts if p.language not in ("", "auto", None)]
+    if not languages:
+        languages = [parts[0][1].language]
+    language = Counter(languages).most_common(1)[0][0] if languages else parts[0].language
+    return Transcript(
+        language=language,
+        language_probability=round(sum(p.language_probability for _, p in parts) / len(parts), 3),
+        duration=round(max((s.end for s in segments), default=total_duration(parts)), 3),
+        segments=sorted(segments, key=lambda s: (s.start, s.end)),
+        model=parts[0][1].model,
+        device=parts[0][1].device + f" ({len(parts)} parts)",
+    )
+
+
+def total_duration(parts: list[tuple[float, Transcript]]) -> float:
+    return max((offset + p.duration for offset, p in parts), default=0.0)
+
+
+def transcribe_whisper(audio: Path, model_size: str, language: str = "auto",
+                       task: str = "transcribe", device: str | None = None,
+                       compute_type: str | None = None, beam_size: int = 5,
+                       vad: bool = True, progress=None) -> Transcript:
     model, device, compute_type, note = load_model(model_size, device, compute_type)
 
     kwargs = dict(

@@ -34,20 +34,20 @@ def _stub(monkeypatch, error):
                         lambda *a, **k: (_FakeModel(error), "cpu", "int8", ""))
 
 
-def test_av_metadata_errors_mismatch_is_explained(tmp_path, monkeypatch):
+def test_av_metadata_errors_mismatch_is_explained(wav, monkeypatch):
     error = TypeError("open() got an unexpected keyword argument 'metadata_errors'")
     _stub(monkeypatch, error)
     monkeypatch.setattr(transcribe, "av_version", lambda: "19.0.2")
 
     with pytest.raises(RuntimeError, match="12.3 <= av < 19") as exc:
-        transcribe.transcribe(tmp_path / "a.wav", model_size="small")
+        transcribe.transcribe(wav, model_size="small")
     assert "installed av is 19.0.2" in str(exc.value)
 
 
-def test_other_typeerrors_are_left_alone(tmp_path, monkeypatch):
+def test_other_typeerrors_are_left_alone(wav, monkeypatch):
     _stub(monkeypatch, TypeError("some other problem"))
     with pytest.raises(TypeError, match="some other problem"):
-        transcribe.transcribe(tmp_path / "a.wav", model_size="small")
+        transcribe.transcribe(wav, model_size="small")
 
 
 def _fake_whisper(monkeypatch, built, fail_on="cuda"):
@@ -66,39 +66,39 @@ def _fake_whisper(monkeypatch, built, fail_on="cuda"):
     monkeypatch.setattr(transcribe, "detect_device", lambda: ("cuda", "float16"))
 
 
-def test_gpu_without_cublas_falls_back_to_cpu(tmp_path, monkeypatch):
+def test_gpu_without_cublas_falls_back_to_cpu(wav, monkeypatch):
     built = []
     _fake_whisper(monkeypatch, built)
 
-    tr = transcribe.transcribe(tmp_path / "a.wav", model_size="small")
+    tr = transcribe.transcribe(wav, model_size="small")
 
     assert built == ["cuda", "cpu"]
     assert tr.device.startswith("cpu/int8")
     assert "libcublas.so.12" in tr.device
 
 
-def test_a_broken_gpu_is_not_retried_on_the_next_job(tmp_path, monkeypatch):
+def test_a_broken_gpu_is_not_retried_on_the_next_job(wav, wav2, monkeypatch):
     built = []
     _fake_whisper(monkeypatch, built)
 
-    transcribe.transcribe(tmp_path / "a.wav", model_size="small")
-    second = transcribe.transcribe(tmp_path / "b.wav", model_size="small")
+    transcribe.transcribe(wav, model_size="small")
+    second = transcribe.transcribe(wav2, model_size="small")
 
     assert built == ["cuda", "cpu"], "the cuda attempt must happen once, not per job"
     assert "libcublas.so.12" in second.device
 
 
-def test_cpu_failure_is_not_swallowed(tmp_path, monkeypatch):
+def test_cpu_failure_is_not_swallowed(wav, monkeypatch):
     built = []
     _fake_whisper(monkeypatch, built, fail_on="cpu")
     monkeypatch.setattr(transcribe, "detect_device", lambda: ("cpu", "int8"))
 
     with pytest.raises(RuntimeError, match="libcublas"):
-        transcribe.transcribe(tmp_path / "a.wav", model_size="small")
+        transcribe.transcribe(wav, model_size="small")
     assert built == ["cpu"]
 
 
-def test_whisper_weight_download_failure_is_explained(tmp_path, monkeypatch):
+def test_whisper_weight_download_failure_is_explained(wav, monkeypatch):
     class FakeWhisper:
         def __init__(self, *args, **kwargs):
             raise OSError("[Errno -2] Cannot connect to huggingface.co")
@@ -107,7 +107,7 @@ def test_whisper_weight_download_failure_is_explained(tmp_path, monkeypatch):
     monkeypatch.setattr(transcribe, "detect_device", lambda: ("cpu", "int8"))
 
     with pytest.raises(RuntimeError, match="Systran/faster-whisper-small") as exc:
-        transcribe.transcribe(tmp_path / "a.wav", model_size="small")
+        transcribe.transcribe(wav, model_size="small")
     assert "HTTP_PROXY" in str(exc.value)
 
 
@@ -194,7 +194,7 @@ def test_chunks_of_long_audio_are_rejoined_without_spaces_in_cjk():
     assert transcribe._join_chunks(["Their thermal", "behavior"]) == "Their thermal behavior"
 
 
-def test_the_pipeline_asks_cohere_without_the_whisper_translate_task(monkeypatch, tmp_path):
+def test_the_pipeline_asks_cohere_without_the_whisper_translate_task(wav, monkeypatch):
     """Cohere has no `translate` task: the cues go to the Translator like any language."""
     called = {}
 
@@ -204,7 +204,7 @@ def test_the_pipeline_asks_cohere_without_the_whisper_translate_task(monkeypatch
                                      args[1], "cpu")
 
     monkeypatch.setattr(transcribe, "transcribe_cohere", fake)
-    t = transcribe.transcribe(tmp_path / "a.wav", model_size="cohere-transcribe-2.0-nano",
+    t = transcribe.transcribe(wav, model_size="cohere-transcribe-2.0-nano",
                               language="zh", task="translate")
     assert called["model"] == "cohere-transcribe-2.0-nano"
     assert t.segments[0].text == "你好"

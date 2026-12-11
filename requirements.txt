@@ -43,6 +43,13 @@ transformers>=5.27,<6
 # declare it and fails with "apply_chat_template requires jinja2".
 jinja2>=3.1
 
+# --- the weights, and the cache that knows what is on disk ------------------------
+# `subtitler mt get` runs the `hf` download tool, and `info` asks the cache which
+# models are there: both import huggingface_hub by name. transformers depends on it,
+# which is why it works without this line — and why the next transformers is free to
+# drop it. A module the app imports is a module this file names.
+huggingface_hub>=1.0
+
 # --- the service ------------------------------------------------------------------
 fastapi>=0.115
 uvicorn>=0.30

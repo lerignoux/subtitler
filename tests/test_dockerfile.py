@@ -15,6 +15,62 @@ def test_ld_library_path_points_at_the_nvidia_wheel_not_torch():
     assert "torch/lib" not in DOCKERFILE, "torch >= 2.15 ships libcublas.so.13, the wrong soname"
 
 
+def test_the_dockerfile_is_the_whole_build_no_base_image_to_pull():
+    """The image used to be `lerignoux/base-ai-service`, an image of mine this repo does
+    not ship: `FROM ${BASE_IMAGE}` with a comment saying to use that one. Open source
+    means the repo builds on its own, so the base image's apt line, its uv venv and its
+    pip now live here, and the one file is the whole build."""
+    assert re.search(r"^FROM python:3\.12", DOCKERFILE, re.M), "a public base image"
+    assert "BASE_IMAGE" not in DOCKERFILE, "no image I have to build first"
+    assert "base-ai-service" not in DOCKERFILE
+    for what in ("ffmpeg", "libquadmath0", "fonts-noto-cjk", "uv venv", "uv pip install"):
+        assert what in DOCKERFILE, f"the base image used to bring {what}"
+
+
+def test_the_build_imports_the_app_it_installed():
+    """requirements.txt names the dependencies; only importing the app proves it named
+    all of them. fastapi, uvicorn and huggingface_hub are imported by subtitler/ by
+    name, and a missing one used to be an ImportError three steps into a job."""
+    assert "COPY subtitler/ ./subtitler/" in DOCKERFILE, "the code, after the deps"
+    assert 'python -c "import subtitler.api' in DOCKERFILE, "the app, imported at build time"
+
+
+def test_requirements_name_everything_the_app_imports():
+    """The one place a dependency can be missed: a module subtitler/ imports that
+    requirements.txt does not name is installed by accident of something else depending
+    on it, and the next version of that drops it."""
+    import ast
+    import sys
+
+    reqs = (ROOT / "requirements.txt").read_text()
+    def norm(name: str) -> str:
+        return name.lower().replace("_", "-")
+
+    declared = set()
+    for line in reqs.splitlines():
+        line = line.split("#")[0].strip()          # a comment cannot satisfy anything
+        found = re.match(r"([A-Za-z0-9_.+-]+)\s*(?:[=<>!~\[]|$)", line)
+        if found:
+            declared.add(norm(found.group(1)))
+    assert declared, "a requirements file with nothing in it is not a dependency list"
+
+    imported = set()
+    for path in (ROOT / "subtitler").glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    imported.add(a.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                imported.add(node.module.split(".")[0])
+
+    third_party = imported - set(sys.stdlib_module_names) - {"subtitler"}
+    # the import spelling of a distribution whose pip name is not its module name
+    spelling = {"multipart": "python-multipart"}
+    for mod in sorted(third_party):
+        assert norm(spelling.get(mod, mod)) in declared, \
+            f"{mod} is imported by subtitler/ and named nowhere in requirements.txt"
+
+
 def test_the_dependency_set_is_one_file_and_a_gpu_is_not_optional():
     """There used to be a CPU variant of the whole dependency chain (a second
     requirements file, a WITH_GPU=0 build that pulled torch from the CPU index). It is
@@ -73,6 +129,19 @@ def test_the_torch_pair_is_installed_from_one_index():
     assert "torch==${TORCH_VERSION}" in pair[0] and "torchaudio==${TORCH_VERSION}" in pair[0], \
         "the pair, in one command, at the same version"
     assert "/whl/cu1" in DOCKERFILE, "a CUDA line: this project has no CPU build"
+
+
+def test_every_build_arg_the_readme_documents():
+    """An arg that only exists in the Dockerfile is a machine-specific build the next
+    person cannot copy: the proxy, the mirror and the CUDA line have to be written down
+    somewhere a human reads them."""
+    undocumented = {"DEBIAN_FRONTEND"}
+    args = set(re.findall(r"^ARG (\w+)(?:=(\S*))?$", DOCKERFILE, re.M))
+    readme = (ROOT / "README.md").read_text()
+    for name, _ in sorted(args):
+        if name in undocumented:
+            continue
+        assert f"`{name}`" in readme, f"{name} is a build arg and the README has not heard of it"
 
 
 def test_the_build_names_the_versions_before_it_asks_for_the_ops():

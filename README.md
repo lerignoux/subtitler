@@ -77,9 +77,12 @@ podman-compose up --build -d      # or: COMPOSE="podman-compose" ./tests/smoke.s
 ## After changing the code
 
 ```bash
-docker compose build --no-cache subtitler
+docker compose build subtitler          # a code edit: the deps are a separate layer
 docker compose up -d --force-recreate
 ```
+
+`--no-cache` is for when `requirements.txt` or a build arg changed, or when a cached
+layer is the thing that is wrong; it rebuilds 6 GB of torch, so reach for it last.
 
 Compose leaves a running container alone, so a rebuilt image is not the image being
 run until the container is recreated. The error text that results reads like a torch
@@ -216,16 +219,18 @@ in the subtitle.
 - The image vendors `@ffmpeg/core` (~31MB) at build time; `tools/fetch_wasm.sh`
   does the download when it is not already on disk.
 
-### GPU, and the one requirements.txt
+### The image, and the one requirements.txt
 
-There is no CPU build, and there used to be three dependency files. Both are gone: the
-image always installs the CUDA build of torch, so `requirements.txt` is the single
-list — the torch/torchaudio pair, the two audio decoders, transformers and the web
-service.
-
+`Dockerfile` is the whole build: a public `python:3.12-slim`, the apt packages ffmpeg
+and libass need, one venv, and one requirements file. There is no base image of mine to
+pull and no CPU variant to install — the image always gets the CUDA build of torch, and
 torch's own CUDA libraries come from its `nvidia-*` wheels.
 
-Two build args are left, and both default to what you want:
+The layers are ordered so a code edit does not rebuild 6 GB of torch: `requirements.txt`
+is copied and installed first, the code last, and the `python -c` probes between them
+are the questions a broken environment used to ask at click time instead.
+
+The build args all default to what you want:
 
 | arg | default | what it does |
 |---|---|---|
@@ -233,6 +238,13 @@ Two build args are left, and both default to what you want:
 | `TORCH_VERSION` | `2.11.0` | the pair's version, installed from `TORCH_INDEX`. It must equal the pin in `requirements.txt` (a test says so) |
 | `WITH_COHERE_MAIN` | `0` | `1` installs transformers from git main, for an STT engine newer than the 5.27 release that has the current one. `0` keeps the release, which is what the requirements pin needs |
 | `DEBUG` | `0` | adds pytest, httpx and pyyaml so the suite runs inside the image: `docker compose exec subtitler python -m pytest tests` |
+| `HTTP_PROXY`, `HTTPS_PROXY` | none | the network to build through: `apt`, `pip` and `tools/fetch_wasm.sh` all need it here |
+| `UV_DEFAULT_INDEX` | PyPI | a mirror to install from. A mirror that lacks the pins is how a build says "no version satisfying requirements" |
+
+Nothing in the image builds from source: `uv pip install --no-build` fails the build
+naming the package that has no wheel, which is what a `UV_EXCLUDE_NEWER` older than the
+pins turns into. So no compiler and no cmake are installed.
+
 A GPU that needs no CUDA of its own: the `LD_LIBRARY_PATH` in the image points at the
 `nvidia/cublas/lib` of the wheel, because a torch >= 2.15 one is the wrong soname.
 

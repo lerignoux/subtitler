@@ -209,25 +209,26 @@ def test_the_build_proves_cohere_asr_v2_is_importable():
         "the build must ask transformers whether it really has cohere_asr_v2"
 
 
-def test_the_cohere_opt_in_is_a_release_and_fails_when_git_cannot_be_had():
-    """cohere_asr_v2 shipped in transformers 5.27, so the default build is the release:
-    the layer that tried to apt-install git failed with `Unable to locate package git`
-    and, being `;`-separated, kept the release and said nothing. The opt-in chains with
-    && so a build that cannot get git dies instead of pretending otherwise."""
-    assert "ARG WITH_COHERE_MAIN=0" in DOCKERFILE, "the release is the default"
-    block = DOCKERFILE[DOCKERFILE.index('if [ "$WITH_COHERE_MAIN" = "1" ]'):
-                      DOCKERFILE.index("\nRUN", DOCKERFILE.index("import transformers"))]
-    assert "apt-get update && apt-get install" in block, "a failed apt must stop the build"
-    assert '"transformers @ git+' in block and "--no-deps" in block, \
-        "main must not replace the pinned torch/torchaudio pair"
+def test_the_stt_engine_is_the_release_and_nothing_installs_git():
+    """cohere_asr_v2 shipped in transformers 5.27, the release the requirements pin
+    needs: the git-main opt-in existed before that release did, and its layer spent its
+    build apt-installing a package this image's network cannot reach. Nothing here
+    builds transformers from source, and nothing needs git to try."""
+    assert "WITH_COHERE_MAIN" not in DOCKERFILE, "the opt-in is gone with the install"
+    assert "git+" not in DOCKERFILE and "apt-get install -y --no-install-recommends git" not in DOCKERFILE
+    assert "git" not in [ln for ln in DOCKERFILE.splitlines()
+                     if "apt-get install" in ln], "no git package for a build that has no use for it"
 
 
-def test_the_model_type_probe_runs_whatever_the_build_arg_says():
-    """Either way the build asks transformers whether the model class is really there;
-    an image that lists the Cohere Engines and cannot load one is a build failure."""
-    assert re.search(r'fi; \\\s*\n\s*python -c "import transformers', DOCKERFILE), \
-        "the probe follows the if, it is not inside it"
-    assert "cohere_asr_v2" in DOCKERFILE and "MODEL_MAPPING_NAMES" in DOCKERFILE
+def test_the_model_type_probe_asks_transformers_directly():
+    """No build arg decides any more whether the STT engine is in the image: the build
+    simply asks transformers whether the model class is really there, so an image that
+    lists Cohere Engines but cannot build one fails here."""
+    assert re.search(r'RUN python -c "import transformers', DOCKERFILE), \
+        "the probe is a RUN of its own, not the tail of an if"
+    probe = DOCKERFILE[DOCKERFILE.index('RUN python -c "import transformers'):]
+    assert "cohere_asr_v2" in probe and "MODEL_MAPPING_NAMES" in probe
+    assert "ARG" not in probe.split("\n")[1], "nothing conditions it"
 
 
 def test_requirements_pin_the_transformers_that_has_the_model_type():
@@ -244,7 +245,8 @@ def test_the_served_model_and_backend_are_variables():
     assert "${HY_MT3_FILE:-Hy-MT3-30B-A3B-Q4_K_M.gguf}" in compose
     assert "subtitler mt list" in compose, "the download names and the file names are the same list"
     assert "SUBTITLER_MT_BACKEND=${MT_BACKEND:-" in compose
-    assert 'profiles: ["hy-mt3"]' in compose, "so `docker compose up` starts it by default"
+    assert 'profiles: ["${MT_BACKEND:-hy-mt3}"]' in compose, \
+        "the backend name is what starts the service: one word in .env, not a profile to remember"
 
 
 def test_the_weights_dir_is_a_variable_in_every_chain():
@@ -255,11 +257,14 @@ def test_the_weights_dir_is_a_variable_in_every_chain():
     assert "${SUBTITLER_MT_MODELS_DIR:-~/models/subtitler/hy-mt3}:/app/subtitler/models/hy-mt3:ro" in base
     tpl = (ROOT / ".env.tpl").read_text()
     for var in ("SUBTITLER_HF_MODELS_DIR", "SUBTITLER_MT_MODELS_DIR", "HY_MT3_FILE",
-                "MT_BACKEND", "COMPOSE_PROFILES"):
+                "MT_BACKEND"):
         assert var in tpl, f"{var} must be spelled out somewhere to copy from"
-    assert tpl.split("MT_BACKEND=")[1].splitlines()[0].strip() == \
-        tpl.split("COMPOSE_PROFILES=")[1].splitlines()[0].strip(), \
-        "the profile that starts the translator service must match the backend name"
+    # one word picks the translator, and it is the same word the service's profile
+    # uses; .env is not a way to choose compose files or compose profiles
+    for var in ("COMPOSE_PROFILES", "COMPOSE_FILE", "COMPOSE_PROJECT_NAME"):
+        assert var not in tpl, f"{var} would make .env a compose launcher, not a setting"
+    assert len([ln for ln in tpl.splitlines() if ln.strip()]) <= 16, \
+        "an env file that needs a essay per setting is a README in disguise"
     assert not any(p in base for p in ("/home/laurent", "/home/paseo")), \
         "a host path in a committed compose file is how the next machine stops working"
     # `~` is what compose leaves alone and podman expands: an uncommented absolute

@@ -15,8 +15,9 @@
 #   TORCH_INDEX                the CUDA line the torch/torchaudio pair comes from
 #   TORCH_VERSION              that pair's version: it must equal the pin in
 #                              requirements.txt, and a test says whether it does
-#   WITH_COHERE_MAIN=1         transformers from git main, for an STT engine newer than
-#                              the 5.27 release that has the one this app runs
+#   WITH_FFMPEG=0              set to 0 to skip downloading ffmpeg.wasm (31MB) into
+#                              the image: the browser fetches it from the CDN anyway,
+#                              so this only makes the local copy unavailable
 #   DEBUG=1                    pytest, httpx and pyyaml, so the suite runs in here:
 #                              docker compose exec subtitler python -m pytest tests
 #
@@ -102,21 +103,10 @@ RUN --mount=type=cache,target=/root/.cache/uv uv pip install --no-build -r requi
 RUN python -c "import importlib.metadata as m; print('torch', m.version('torch'), '| torchaudio', m.version('torchaudio'), '| soundfile', m.version('soundfile'), '| soxr', m.version('soxr'))" && \
     python -c "import torch, torchaudio, soundfile, soxr; from torchaudio.functional import forced_align, merge_tokens; print('stt deps: torch', torch.__version__, '+ torchaudio', torchaudio.__version__, '+ the aligner and both decoders load')"
 
-# WITH_COHERE_MAIN=1 is the opt-in for an STT model newer than that 5.27 release. Its
-# steps are chained with && on purpose: a build that cannot get git must fail, not
-# quietly keep the release the way the layer that `;`-separated these did.
-#
-# The probe after it runs either way: it asks transformers whether the model class is
-# really there, so an image that lists Cohere Engines but cannot build one fails the
-# build instead of surfacing three steps later in the UI.
-ARG WITH_COHERE_MAIN=0
-RUN --mount=type=cache,target=/root/.cache/uv set -e; \
-    if [ "$WITH_COHERE_MAIN" = "1" ]; then \
-      apt-get update && apt-get install -y --no-install-recommends git ca-certificates && \
-      uv pip install --no-deps "transformers @ git+https://github.com/huggingface/transformers"; \
-      apt-get purge -y git; rm -rf /var/lib/apt/lists/*; \
-    fi; \
-    python -c "import transformers; \
+# The STT engine's model type must really be in the image, not merely listed by the
+# README: an image that says "Cohere Engines" but cannot build one fails here instead
+# of surfacing three steps into a job in the UI.
+RUN python -c "import transformers; \
 from transformers.models.auto.modeling_auto import MODEL_MAPPING_NAMES as M; \
 assert 'cohere_asr_v2' in M, M; print('stt engine cohere_asr_v2 on transformers', transformers.__version__)"
 
@@ -135,14 +125,18 @@ RUN --mount=type=cache,target=/root/.cache/uv if [ "$DEBUG" = "1" ]; then \
 # torchaudio, transformers. A missing one is an ImportError at click time otherwise.
 COPY subtitler/ ./subtitler/
 COPY tests/ ./tests/
-COPY web/ ./web/
+COPY app/ ./app/
 COPY tools/ ./tools/
 RUN --mount=type=cache,target=/root/.cache/uv uv pip install --no-deps -e . && \
     python -c "import subtitler.api, subtitler.cli, subtitler.mt, subtitler.pipeline, subtitler.transcribe, subtitler.translate; print('the app imports: every dependency requirements.txt names')"
 
-# ffmpeg.wasm for the browser (31MB), served from here so the app needs no CDN. Skipped
-# when web/vendor is already on disk, which is what a checkout has.
-RUN if [ ! -f web/vendor/ffmpeg/core/dist/esm/ffmpeg-core.wasm ]; then ./tools/fetch_wasm.sh; fi
+# ffmpeg.wasm: the browser fetches it from the jsdelivr CDN at run time, so this local
+# copy is a convenience (offline, or air-gapped networks). WITH_FFMPEG=0 skips it.
+# Skipped when app/vendor is already on disk, which is what a checkout has.
+ARG WITH_FFMPEG=1
+RUN if [ "$WITH_FFMPEG" = "1" ] && [ ! -f app/vendor/ffmpeg/core/dist/esm/ffmpeg-core.wasm ]; then \
+      ./tools/fetch_wasm.sh; \
+    fi
 
 # Where uv put the nvidia wheels: torch's own CUDA libraries, which a venv install does
 # not add to the loader path on its own. The cublas directory, not the torch one: a

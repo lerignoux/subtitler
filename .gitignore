@@ -33,7 +33,7 @@ api/output/*
 # Generated / vendored
 jobs/
 models/
-web/vendor/
+app/vendor/
 
 # Logs
 *.log

@@ -26,10 +26,6 @@ services:
         # DEBUG=1 adds pytest, httpx and pyyaml to the image so the suite can run
         # inside it (compose exec subtitler python -m pytest tests).
         - DEBUG=0
-        # WITH_COHERE_MAIN=0 (the default) is right: transformers 5.27 is the release
-        # that has the cohere_asr_v2 model type, so the image needs no git, no apt and
-        # no build from source. Set 1 only for a Cohere engine newer than 5.27.
-        - WITH_COHERE_MAIN=0
     environment:
       # without these, a fr/zh job dies when it fetches Qwen/Qwen3-4B-Instruct-2507
       - HTTP_PROXY=http://192.168.2.3:6665

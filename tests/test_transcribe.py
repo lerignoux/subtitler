@@ -117,7 +117,8 @@ def test_a_missing_cohere_backend_names_the_install_it_needs(monkeypatch):
     with pytest.raises(RuntimeError) as exc:
         transcribe.load_cohere("cohere-transcribe-2.0-nano")
     assert "5.27" in str(exc.value), "the release that added the model type"
-    assert "WITH_COHERE_MAIN" in str(exc.value), "only a newer engine needs the opt-in"
+    assert "never builds transformers from source" in str(exc.value), \
+        "the hint must not send anyone to a build arg that no longer exists"
 
 
 def test_the_backend_is_asked_before_the_model_is_loaded(monkeypatch):

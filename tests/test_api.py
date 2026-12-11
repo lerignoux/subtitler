@@ -175,7 +175,7 @@ def test_the_model_picker_names_the_engine_of_each_model():
     the API, and each option says what loads it and why to pick it."""
     from pathlib import Path
 
-    js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text()
+    js = (Path(__file__).resolve().parents[1] / "app" / "app.js").read_text()
     assert "stt_models" in js, "the picker reads the list the API builds, not a copy"
     assert "Cohere Transcribe 2" in js, "the group label names the engine that loads them"
     assert "optgroup" in js and ".title" in js, "the why shows in the picker"

@@ -184,10 +184,10 @@ def load_cohere(model_size: str, device: str | None = None):
     if not cohere_ready():
         raise RuntimeError(
             f"the {model_size} STT model is not in transformers {transformers_version()}: "
-            "the cohere_asr_v2 model type landed in the 5.27 release, so update it "
-            "(pip install 'transformers>=5.27,<6'; in the image, rebuild it with "
-            "--no-cache). Only a Cohere engine newer than that release needs "
-            "--build-arg WITH_COHERE_MAIN=1"
+            "cohere_asr_v2 arrived in the 5.27 release, so update it "
+            "(pip install 'transformers>=5.27,<6'), and in the image rebuild with "
+            "--no-cache: the requirements pin is what installs it, and the image never "
+            "builds transformers from source"
         )
     ok, why = stt_backend_status()
     if not ok:

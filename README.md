@@ -109,8 +109,10 @@ docker compose up -d
 docker compose exec subtitler python -m subtitler.cli info   # translator: Hy-MT3-30B-A3B-Q4_K_M.gguf (served and reachable)
 ```
 
-`MT_BACKEND=qwen` in `.env` translates with the model in the image instead, and the
-`hy-mt3` container does not start at all once `COMPOSE_PROFILES=` is blank.
+`MT_BACKEND=qwen` in `.env` translates with the model in the image instead: the backend
+name is also the `hy-mt3` service's profile, so no translator container starts. It is
+the one word that decides both halves; the `.env` file selects no compose files or
+profiles of its own.
 
 On the host, one command for the server and one flag for the run:
 
@@ -176,9 +178,9 @@ Two things to know before using it:
 
 - `cohere_asr_v2` is the model type transformers dispatches on, and **5.27.0 is the
   release that has it**: it was on git main when this project started, and it has since
-  shipped, so `requirements.txt` installs the release. `--build-arg WITH_COHERE_MAIN=1`
-  is left for an engine newer than that release, and needs `git`, which the base image
-  does not ship.
+  shipped, so `requirements.txt` installs the release and nothing in the image builds
+  transformers from source. The build asks the installed transformers whether the model
+  type is really there, so an engine that is not in it fails the build, not a job.
 - `align_word_timestamps` is a torchaudio op, and torchaudio compiles its ops against
   one torch. `requirements.txt` pins `torch` and `torchaudio` to the **same exact
   version** — 2.11.0 — because torch moved to 2.15 while torchaudio stopped at 2.11.x,
@@ -236,7 +238,7 @@ The build args all default to what you want:
 |---|---|---|
 | `TORCH_INDEX` | `https://download.pytorch.org/whl/cu128` | the index the torch/torchaudio pair is installed from. One index, because torchaudio declares no torch at all; use `cu130` only if your driver needs CUDA 13 |
 | `TORCH_VERSION` | `2.11.0` | the pair's version, installed from `TORCH_INDEX`. It must equal the pin in `requirements.txt` (a test says so) |
-| `WITH_COHERE_MAIN` | `0` | `1` installs transformers from git main, for an STT engine newer than the 5.27 release that has the current one. `0` keeps the release, which is what the requirements pin needs |
+| `WITH_FFMPEG` | `1` | `0` skips the 31 MB ffmpeg.wasm download: the browser fetches it from the CDN at run time anyway, so the copy in the image is only for an offline network |
 | `DEBUG` | `0` | adds pytest, httpx and pyyaml so the suite runs inside the image: `docker compose exec subtitler python -m pytest tests` |
 | `HTTP_PROXY`, `HTTPS_PROXY` | none | the network to build through: `apt`, `pip` and `tools/fetch_wasm.sh` all need it here |
 | `UV_DEFAULT_INDEX` | PyPI | a mirror to install from. A mirror that lacks the pins is how a build says "no version satisfying requirements" |
@@ -381,6 +383,6 @@ re-encodes the video with no text at all.
 | `No solution found when resolving dependencies` / `only transformers<=5.13.0 is available`, or uv source-building numpy until meson blames `Python.h` | a `UV_EXCLUDE_NEWER` in the build args older than the pins: transformers 5.27 and the torch/torchaudio 2.11.0 pair were uploaded after that date, so uv filters them out. Remove the arg (per package: `UV_EXCLUDE_NEWER_PACKAGE`); the image installs wheels only (`--no-build`) |
 | a fr/zh job dies on `http://hy-mt3:8080 -> ...` | the llama.cpp container is not up, or still loading its 19.5 GB (`docker compose logs hy-mt3` waits for "listening on"); `subtitler info` shows which endpoint the app container is actually asking |
 | the translated text contains `Traduction en français :` or `**` | an old image without the leak guard, or a translator too small for the prompt shape. The cue is retried with no background information since this branch; check `translator=` in `/api/health` |
-| `-m cohere-*` dies on `cohere_asr_v2` (`KeyError`, or `unsupported model type`) | `cohere_asr_v2` is not in a transformers release: the image was built with `--build-arg WITH_COHERE_MAIN=0`. Rebuild without that arg |
+| `-m cohere-*` dies on `cohere_asr_v2` (`KeyError`, or `unsupported model type`) | the installed transformers is older than 5.27, the release that added the model type: `subtitler info` prints the version, and `docker compose build --no-cache subtitler` installs the pinned one |
 | `ImportError: align_word_timestamps requires the torchaudio library` | torchaudio is missing, or torch and torchaudio are not the same build (its ops are compiled against one torch, and loaded from one index). Same fix as the row above |
 | the transcript is missing syllables, or a Cue is a single letter | an old image that built cue text from the Aligner's words instead of the Transcript. Only the timings come from the Aligner — a Glossary stops matching when 英伟达 becomes 英达 |

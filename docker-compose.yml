@@ -11,7 +11,8 @@
 # If a failed attempt left containers behind: docker compose down --remove-orphans
 #
 # `info` must say "… (served and reachable)". If it still says Qwen, MT_BACKEND in
-# .env is not what you think it is.
+# .env is not what you think it is, and MT_BACKEND alone decides whether the hy-mt3
+# container starts at all: it is the service's profile name too.
 services:
   subtitler:
     container_name: subtitler
@@ -22,8 +23,8 @@ services:
       - "8765:80"
     environment:
       # Which Translator the pipeline uses: hy-mt3 (the service below, over the
-      # compose network) or qwen (in-process, weights in $HF_HOME). Set it to qwen
-      # and the hy-mt3 container below stops starting (COMPOSE_PROFILES in .env).
+      # compose network) or qwen (in-process, weights in $HF_HOME). It is also the
+      # profile name below, so MT_BACKEND=qwen stops this container starting.
       - SUBTITLER_MT_BACKEND=${MT_BACKEND:-hy-mt3}
       # An endpoint of your own wins over the backend name: another machine, a
       # different port, or vLLM. Empty = use SUBTITLER_MT_BACKEND.
@@ -44,9 +45,10 @@ services:
     restart: unless-stopped
 
   hy-mt3:
-    # The profile is what makes `docker compose up` start this: COMPOSE_PROFILES in
-    # .env says hy-mt3. Set MT_BACKEND=qwen and no translator container starts.
-    profiles: ["hy-mt3"]
+    # The profile is what makes `docker compose up` start this service, and it is the
+    # backend's own name: MT_BACKEND in .env is the one switch, and MT_BACKEND=qwen
+    # means no translator container. (Interpolation in `profiles:` is Compose v2.)
+    profiles: ["${MT_BACKEND:-hy-mt3}"]
     # `:server` is llama.cpp's own image and contains only llama-server, with that
     # binary as its entrypoint — so the command starts at the flags, not the name
     # (passing `llama-server` here is how the container exits on `invalid argument:

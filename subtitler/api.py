@@ -1,7 +1,7 @@
 """FastAPI app: JSON API + static web UI.
 
 The server only does STT + subtitle files. Video output (burn-in, subtitle
-track muxing) happens in the browser with ffmpeg.wasm, see web/ffmpeg-client.js.
+track muxing) happens in the browser with ffmpeg.wasm, see app/ffmpeg-client.js.
 """
 
 from __future__ import annotations
@@ -30,8 +30,8 @@ from .translate import model_id as translator_id
 from .translate import ready as translator_ready
 
 ROOT = Path(__file__).resolve().parent.parent
-WEB = ROOT / "web"
-WASM_CORE = WEB / "vendor/ffmpeg/core/dist/esm/ffmpeg-core.wasm"
+STATIC = ROOT / "app"
+WASM_CORE = STATIC / "vendor/ffmpeg/core/dist/esm/ffmpeg-core.wasm"
 
 DEFAULT_HOST = os.environ.get("SUBTITLER_HOST", "127.0.0.1")
 DEFAULT_PORT = int(os.environ.get("SUBTITLER_PORT", "8765"))
@@ -215,7 +215,7 @@ def font(lang: str = "en"):
     return FileResponse(found["path"], media_type="font/ttf", filename=Path(found["path"]).name)
 
 
-app.mount("/", StaticFiles(directory=WEB, html=True), name="web")
+app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
 
 
 def run_server(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, jobs_dir: str = "jobs") -> None:

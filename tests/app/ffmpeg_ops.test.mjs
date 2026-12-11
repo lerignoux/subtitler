@@ -5,7 +5,7 @@ import {
   AUDIO_BITRATE, AUDIO_SAMPLE_RATE, LOCAL_EXTRACT_LIMIT, BURN_STYLE, burnArgs, burnFilter,
   clampProgress, containerOf, embedArgs, extractArgs, extractLocally, isAudioOnly,
   fontGroup, mimeFor, outputContainer, subtitleCodec,
-} from '../../web/ffmpeg-ops.js';
+} from '../../app/ffmpeg-ops.js';
 
 test('containerOf reads the extension, defaults to mkv', () => {
   assert.equal(containerOf('movie.mkv'), 'mkv');

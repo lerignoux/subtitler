@@ -220,3 +220,108 @@ def test_an_old_bookmark_naming_a_whisper_model_is_refused(client):
     assert r.status_code == 400
     assert "removed" in r.text
     assert "cohere-transcribe-2.0" in r.text, "names what to post instead"
+
+
+def _wait(client, job_id):
+    """curl has no websocket: the job is polled over plain GET until it ends."""
+    for _ in range(50):
+        body = client.get(f"/api/jobs/{job_id}").json()
+        if body["status"] in ("done", "error"):
+            return body
+    raise AssertionError("job never finished")
+
+
+def test_a_file_already_on_the_server_is_posted_as_a_path(client, tmp_path):
+    """No upload for the 40 GB recording: it is already where the container sees it."""
+    movie = tmp_path / "jobs" / "big.mkv"
+    movie.parent.mkdir(parents=True, exist_ok=True)
+    movie.write_bytes(b"x")
+
+    job_id = client.post("/api/transcribe",
+                         data={"path": str(movie), "formats": "srt"}).json()["job_id"]
+    body = _wait(client, job_id)
+
+    assert body["status"] == "done"
+    assert body["source"] == "big.mkv"
+    assert body["download"]["srt"].startswith("/api/jobs/")
+
+
+def test_a_path_relative_to_the_jobs_dir_is_enough(client, tmp_path):
+    movie = tmp_path / "jobs" / "relative.mkv"
+    movie.parent.mkdir(parents=True, exist_ok=True)
+    movie.write_bytes(b"x")
+
+    job_id = client.post("/api/transcribe", data={"path": "relative.mkv"}).json()["job_id"]
+    assert _wait(client, job_id)["source"] == "relative.mkv"
+
+
+def test_a_path_outside_the_allowed_roots_is_refused(client):
+    for bad in ("/etc/passwd", "../private.mkv", "/app/jobs/../../etc/shadow"):
+        assert client.post("/api/transcribe", data={"path": bad}).status_code == 400
+
+
+def test_an_input_dir_can_be_allowed(client, tmp_path, monkeypatch):
+    from subtitler.config import INPUT_DIRS
+
+    outside = tmp_path / "downloads"
+    outside.mkdir()
+    (outside / "from_nas.mkv").write_bytes(b"x")
+    monkeypatch.setattr(api, "INPUT_DIRS", [outside])
+
+    job_id = client.post("/api/transcribe",
+                         data={"path": str(outside / "from_nas.mkv")}).json()["job_id"]
+    assert _wait(client, job_id)["source"] == "from_nas.mkv"
+    assert INPUT_DIRS == []            # the config default, until a mount says otherwise
+
+
+def test_a_missing_path_is_a_four_oh_four_not_a_failed_job(client):
+    res = client.post("/api/transcribe", data={"path": "nope.mkv"})
+    assert res.status_code == 404
+    assert "no such file" in res.json()["detail"]
+
+
+def test_exactly_one_of_file_and_path(client):
+    assert client.post("/api/transcribe", data={}).status_code == 400
+    res = client.post("/api/transcribe", data={"path": "x.mkv"},
+                      files={"file": ("x.mkv", b"x", "video/x-matroska")})
+    assert res.status_code == 400
+
+
+def test_the_mt_flags_travel_from_the_form_to_the_pipeline(client, tmp_path, monkeypatch):
+    """--mt-server/--mt-glossary over the wire, for a client that cannot run a CLI."""
+    seen = {}
+
+    def capture(src, out_dir=None, **kwargs):
+        seen.update(kwargs)
+        return Result(source=src, out_dir=out_dir, language="fr", language_probability=.9,
+                      subtitle_language="fr", duration=2.0, model="m", device="cpu",
+                      files={}, elapsed=1.0)
+
+    monkeypatch.setattr(api, "run", capture)
+    terms = tmp_path / "jobs" / "terms.tsv"
+    terms.parent.mkdir(parents=True, exist_ok=True)
+    terms.write_text("英伟达\tNvidia\n", encoding="utf-8")
+
+    job_id = client.post("/api/transcribe",
+                         data={"path": str(terms), "mt_server": "http://127.0.0.1:8080",
+                               "mt_model": "Hy-MT3-30B", "mt_context": "4",
+                               "mt_glossary": "terms.tsv"}).json()["job_id"]
+    _wait(client, job_id)
+
+    assert seen["translate_server"] == "http://127.0.0.1:8080"
+    assert seen["translate_model"] == "Hy-MT3-30B"
+    assert seen["translate_context"] == 4
+    assert str(seen["translate_glossary"]).endswith("terms.tsv")
+
+
+def test_the_job_list_is_what_a_cut_connection_falls_back_on(client, tmp_path):
+    movie = tmp_path / "jobs" / "lost.mkv"
+    movie.parent.mkdir(parents=True, exist_ok=True)
+    movie.write_bytes(b"x")
+    job_id = client.post("/api/transcribe", data={"path": str(movie)}).json()["job_id"]
+    _wait(client, job_id)
+
+    listed = client.get("/api/jobs").json()
+    assert [j["job_id"] for j in listed] == [job_id]
+    assert listed[0]["status"] == "done"
+    assert listed[0]["source"] == "lost.mkv"

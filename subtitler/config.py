@@ -39,6 +39,13 @@ def stt_model(name: str | None) -> str:
 # which extracts the audio locally instead of shipping the whole video.
 MAX_UPLOAD_BYTES = int(os.environ.get("SUBTITLER_MAX_UPLOAD", 1024 ** 3))
 
+# Folders a job may be pointed at by path= instead of uploading the file: the way a
+# curl client (or an agent with no docker socket) reaches a 40 GB recording without
+# shipping it. os.pathsep (":" on Linux) separated; the jobs dir is always allowed,
+# and nothing outside these roots is ever read. A path= outside them is refused.
+INPUT_DIRS = [Path(p).expanduser() for p in
+              os.environ.get("SUBTITLER_INPUT_DIRS", "").split(":") if p.strip()]
+
 # How long a piece of audio goes to the transcriber at a time, in minutes. One batch
 # for a 2 h recording is how the GPU runs out of memory; the cut is made at a silence,
 # so a part boundary is never a cut word. 0 sends the whole recording in one batch.

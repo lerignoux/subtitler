@@ -29,6 +29,9 @@ services:
       # An endpoint of your own wins over the backend name: another machine, a
       # different port, or vLLM. Empty = use SUBTITLER_MT_BACKEND.
       - SUBTITLER_MT_SERVER=${SUBTITLER_MT_SERVER:-}
+      # What a `path=` in POST /api/transcribe may read: the downloads mount below.
+      # The jobs dir is always allowed, so an upload is addressed the same way.
+      - SUBTITLER_INPUT_DIRS=/root/downloads
     volumes:
       # The weights dir on the host. ~ is the home of whoever runs compose, so the
       # default finds ~/models/subtitler on any machine; .env overrides it, and a

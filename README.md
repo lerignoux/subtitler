@@ -362,6 +362,40 @@ The `.srt` lands back on the host next to the file, and `--mux`/`--burn` work
 there too (the image has ffmpeg and the CJK fonts). Add `:ro` to that mount if
 the container should never write into your downloads.
 
+## curl (no docker socket needed)
+
+The API is the entry point for anything that can only make an HTTP request — a
+cron job, another container, an agent. No websocket required: `POST`, then poll,
+then download.
+
+```bash
+BASE=http://192.168.2.10:8765
+
+# what is running, and is the translator reachable
+curl -s $BASE/api/health | jq '.device, .translator, .translator_ready'
+
+# hand it the media: upload it…
+curl -s -X POST -F file=@interview.mkv -F sub_lang=fr -F formats=srt,vtt $BASE/api/transcribe
+# …or name a file the server can already read (no upload, no 1 GB limit):
+curl -s -X POST -F path=interview.mkv -F sub_lang=fr $BASE/api/transcribe          # in ./jobs
+# curl -s -X POST -F path=/root/downloads/interview.mkv -F sub_lang=fr $BASE/api/transcribe
+
+JOB=<job_id from the answer>
+curl -s $BASE/api/jobs/$JOB                    # status, progress, message, download URLs
+curl -s -OJ $BASE/api/jobs/$JOB/file/srt
+curl -s $BASE/api/jobs                         # lost the id? newest jobs first
+```
+
+Form fields: `file` or `path` (exactly one), `model`, `language`, `sub_lang`,
+`formats`, and the translator's own: `mt_server`, `mt_model`, `mt_context`,
+`mt_glossary` (a server-side path, like `path`). A `path` outside the jobs dir
+or the `SUBTITLER_INPUT_DIRS` mounts is refused, and so is a glossary: that is
+the only thing standing between an HTTP client and your filesystem.
+
+Burn-in and track muxing are deliberately not in the API — they re-encode video,
+which is the browser's and the CLI's job. An over-long upload answers 413 with
+either of those answers in its message.
+
 ## Tests
 
 ```bash

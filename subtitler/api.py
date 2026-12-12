@@ -2,6 +2,10 @@
 
 The server only does STT + subtitle files. Video output (burn-in, subtitle
 track muxing) happens in the browser with ffmpeg.wasm, see app/ffmpeg-client.js.
+
+The API is also the curl entry point, for a client with no docker socket: post a
+file or a `path=` to /api/transcribe, poll GET /api/jobs/{id}, download
+/api/jobs/{id}/file/srt. The websocket is the browser's convenience; curl never needs it.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .config import (AUDIO_LANGS, MAX_UPLOAD_BYTES, MT_SERVER, SUB_LANGS,
+from .config import (AUDIO_LANGS, INPUT_DIRS, MAX_UPLOAD_BYTES, MT_SERVER, SUB_LANGS,
                      cuda_status, detect_device, font_for, stt_model, stt_models)
 from .media import check_tools
 from .pipeline import run
@@ -81,54 +85,98 @@ def health():
 @app.post("/api/transcribe")
 def transcribe_endpoint(
     background: BackgroundTasks,
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
+    path: str = Form(""),
     model: str = Form(default_model()),
     language: str = Form("auto"),
     sub_lang: str = Form(""),
     formats: str = Form("srt,vtt,json"),
+    mt_server: str = Form(""),
+    mt_model: str = Form(""),
+    mt_context: int = Form(0),
+    mt_glossary: str = Form(""),
 ):
+    """Start a job and answer with its id: curl all the way down.
+
+    Two ways to hand over the media: `file=` uploads it (what the browser does, under
+    MAX_UPLOAD_BYTES), `path=` names a file that is already on the server, in the jobs
+    dir or an INPUT_DIRS mount. The second one is how a client with no docker socket
+    processes a 40 GB recording: put the file where the container can see it, and post
+    the path. The mt_* fields are the CLI's --mt-* flags.
+    """
     if not ffmpeg_ok:
         raise HTTPException(503, f"ffmpeg toolchain unusable: {ffmpeg_error}")
+    if bool(file) == bool(path):
+        raise HTTPException(400, "send exactly one of file= or path=")
     try:
         stt_model(model)      # a whisper name is answered with the models there are
     except RuntimeError as exc:
         raise HTTPException(400, str(exc))
+
     job_id = uuid.uuid4().hex[:12]
     job_dir = JOBS_DIR / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
-    src = job_dir / Path(file.filename or "input").name
-    written = 0
-    with src.open("wb") as f:
-        while chunk := file.file.read(1 << 20):
-            written += len(chunk)
-            if written > MAX_UPLOAD_BYTES:
-                f.close()
-                src.unlink(missing_ok=True)
-                raise HTTPException(
-                    413,
-                    f"upload over {MAX_UPLOAD_BYTES // 1024 ** 2} MB: run "
-                    f"`subtitler <file> --server http://{DEFAULT_HOST}:{DEFAULT_PORT}` "
-                    "instead, it extracts the audio locally and only uploads that",
-                )
-            f.write(chunk)
+
+    if path:
+        src = _on_server(path)
+    else:
+        src = job_dir / Path(file.filename or "input").name
+        written = 0
+        with src.open("wb") as f:
+            while chunk := file.file.read(1 << 20):
+                written += len(chunk)
+                if written > MAX_UPLOAD_BYTES:
+                    f.close()
+                    src.unlink(missing_ok=True)
+                    raise HTTPException(
+                        413,
+                        f"upload over {MAX_UPLOAD_BYTES // 1024 ** 2} MB: put the file in "
+                        f"{JOBS_DIR} (or an input dir the container mounts) and post it as "
+                        "path=, or run `subtitler <file> --server "
+                        f"http://{DEFAULT_HOST}:{DEFAULT_PORT}`, which extracts the audio "
+                        "locally and uploads only that",
+                    )
+                f.write(chunk)
 
     JOBS[job_id] = {"status": "queued", "progress": 0.0, "message": "queued",
                     "source": src.name, "started": time.time()}
     background.add_task(
-        _execute, job_id, src, model, language or "auto", sub_lang or None,
+        _execute, job_id, src, job_dir, model, language or "auto", sub_lang or None,
         [x.strip() for x in formats.split(",") if x.strip()],
+        {"translate_server": mt_server or None,
+         "translate_model": mt_model or None,
+         "translate_context": mt_context or None,
+         "translate_glossary": _on_server(mt_glossary) if mt_glossary else None},
     )
     return {"job_id": job_id}
 
 
-def _execute(job_id: str, src: Path, model: str, language: str,
-             sub_lang: str | None, formats: list[str]) -> None:
+def _on_server(raw: str) -> Path:
+    """A path the caller names instead of uploading: allowed roots only.
+
+    This is a read of the server's filesystem by an unauthenticated client, so the
+    roots are the whole policy — no config file, no /etc/passwd, no other job's audio.
+    """
+    p = Path(raw).expanduser()
+    if not p.is_absolute():
+        p = JOBS_DIR / p            # relative to the jobs dir, which is where uploads land
+    p = p.resolve()
+    roots = [JOBS_DIR.resolve()] + [r.resolve() for r in INPUT_DIRS]
+    if not any(p.is_relative_to(r) for r in roots):
+        raise HTTPException(400, f"path must be inside {' or '.join(map(str, roots))}")
+    if not p.is_file():
+        raise HTTPException(404, f"no such file on the server: {raw}")
+    return p
+
+
+def _execute(job_id: str, src: Path, out_dir: Path, model: str, language: str,
+             sub_lang: str | None, formats: list[str], mt: dict) -> None:
     job = JOBS[job_id]
     job["status"] = "running"
     try:
-        res = run(src, out_dir=src.parent, model=model, audio_lang=language,
+        res = run(src, out_dir=out_dir, model=model, audio_lang=language,
                   sub_lang=sub_lang, formats=formats,
-                  progress=_progress_cb(job_id), stage=_stage_cb(job_id))
+                  progress=_progress_cb(job_id), stage=_stage_cb(job_id), **mt)
     except Exception as e:
         job.update(status="error", message=str(e))
         return
@@ -164,6 +212,19 @@ def _snapshot(job_id: str) -> dict:
             for fmt in ("srt", "vtt", "json") if fmt in entry["result"]["files"]
         }
     return out
+
+
+@app.get("/api/jobs")
+def jobs(limit: int = 20):
+    """Recent jobs, newest first: what a client that posted a job polls to find it.
+
+    Nothing here is needed for the happy path — the POST answers with the id — but an
+    agent that lost that answer (a proxy cut the connection) still has one call left.
+    """
+    recent = sorted(JOBS.items(), key=lambda kv: kv[1].get("started", 0), reverse=True)
+    return [{"job_id": jid, **{k: e[k] for k in
+             ("status", "progress", "message", "source", "started")}}
+            for jid, e in recent[:max(0, min(limit, 200))]]
 
 
 @app.get("/api/jobs/{job_id}")

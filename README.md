@@ -341,14 +341,43 @@ subtitler big.mkv --server http://localhost:8765 --burn   # re-encodes locally
 The server never sees the video, only the opus track. `--server` works with any
 number of files in one call and prints the same progress bar as the web UI.
 
+### The CLI inside the container
+
+The other way round: run the CLI where ffmpeg, CUDA, the weights and the
+translator already are. It only sees what the compose file mounts, and the
+target of a mount is written out, not `~` — compose expands `~` on the left of a
+mount and leaves it alone on the right, and the image runs as root, so `~` there
+is `/root`:
+
+| your machine | in the container |
+|---|---|
+| `./jobs` | `/app/jobs` |
+| `SUBTITLER_DOWNLOADS_DIR` (default `~/downloads`, set to `~/downloads/ai` here) | `/root/downloads` |
+
+```bash
+docker compose exec subtitler subtitler /root/downloads/input/interview.mkv -s fr -f srt,vtt
+```
+
+The `.srt` lands back on the host next to the file, and `--mux`/`--burn` work
+there too (the image has ffmpeg and the CJK fonts). Add `:ro` to that mount if
+the container should never write into your downloads.
+
 ## Tests
 
 ```bash
-pip install pytest httpx pyyaml   # what the suite imports (DEBUG=1 in the image)
-./tests/run.sh          # pytest + node --test (unit + ffmpeg.wasm integration)
-./tests/smoke.sh        # docker build + endpoint checks
+pip install -e ".[test]"     # what the suite imports (DEBUG=1 puts the same in the image)
+npm ci                       # eslint, for the browser app
+npm run lint                 # the app/ modules: no build step, so the linter is the check
+npm run test:js              # node --test, the modules app.js imports
+./tests/run.sh               # pytest + node --test (unit + ffmpeg.wasm integration)
+./tests/smoke.sh             # docker build + endpoint checks
 SMOKE_TRANSCRIBE=1 ./tests/smoke.sh   # + a real transcription end to end
 ```
+
+CI (`.github/workflows/ci.yml`) runs `npm run lint`, `npm run test:js` and pytest on
+every push and pull request. It does not build the image — that is 6 GB of torch, and
+the image's own `python -c` probes are what prove `requirements.txt` — but it does ask
+whether the dependency set still resolves.
 
 The wasm test is the important one: it burns a caption in ffmpeg.wasm and
 measures the pixels, because the wasm core has **no fontconfig** — without

@@ -1,6 +1,7 @@
 """The image and the compose files must be usable out of the box."""
 
 import re
+import tomllib
 import shlex
 from pathlib import Path
 
@@ -89,8 +90,10 @@ def test_the_test_deps_are_a_build_arg_not_a_requirements_file():
     the tests read docker-compose.yml."""
     assert "ARG DEBUG=0" in DOCKERFILE
     block = DOCKERFILE.split('if [ "$DEBUG" = "1" ]; then')[1].split("fi")[0]
+    assert '-e ".[test]"' in block, "the deps are the package extra, not a list here"
+    extra = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["optional-dependencies"]["test"]
     for dep in ("pytest", "httpx", "pyyaml"):
-        assert dep in block, f"the suite imports {dep}"
+        assert any(d.startswith(dep) for d in extra), f"the suite imports {dep}"
     assert not (ROOT / "requirements-dev.txt").exists(), "one file, or DEBUG in the image"
 
 
@@ -255,8 +258,12 @@ def test_the_weights_dir_is_a_variable_in_every_chain():
     base = (ROOT / "docker-compose.yml").read_text()
     assert "${SUBTITLER_HF_MODELS_DIR:-~/models/subtitler}/hf:/app/models" in base
     assert "${SUBTITLER_MT_MODELS_DIR:-~/models/subtitler/hy-mt3}:/app/subtitler/models/hy-mt3:ro" in base
+    assert "${SUBTITLER_DOWNLOADS_DIR:-~/downloads}:/root/downloads" in base, \
+        "the downloads dir is a host path too, and the container side is /root " \
+        "because compose leaves ~ alone on the right-hand side of a mount"
     tpl = (ROOT / ".env.tpl").read_text()
-    for var in ("SUBTITLER_HF_MODELS_DIR", "SUBTITLER_MT_MODELS_DIR", "HY_MT3_FILE",
+    for var in ("SUBTITLER_HF_MODELS_DIR", "SUBTITLER_MT_MODELS_DIR",
+                "SUBTITLER_DOWNLOADS_DIR", "HY_MT3_FILE",
                 "MT_BACKEND"):
         assert var in tpl, f"{var} must be spelled out somewhere to copy from"
     # one word picks the translator, and it is the same word the service's profile

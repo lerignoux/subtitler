@@ -45,7 +45,7 @@ export async function extractAudio(file, { onProgress } = {}) {
   } finally {
     progressCb = null;
     for (const p of [input, output]) {
-      try { await f.deleteFile(p); } catch (_) { /* nothing to clean */ }
+      try { await f.deleteFile(p); } catch { /* nothing to clean */ }
     }
   }
 }
@@ -63,7 +63,7 @@ export async function processVideo({ file, srtText, mode, family, font, onProgre
 
     if (mode === 'burn') {
       if (!fontsReady) {
-        try { await f.createDir('/fonts'); } catch (_) { /* already there */ }
+        try { await f.createDir('/fonts'); } catch { /* already there */ }
         fontsReady = true;
       }
       await f.writeFile(`/fonts/${font.name}`, font.bytes);
@@ -77,7 +77,7 @@ export async function processVideo({ file, srtText, mode, family, font, onProgre
   } finally {
     progressCb = null;
     for (const p of [input, output, 'subs.srt']) {
-      try { await f.deleteFile(p); } catch (_) { /* nothing to clean */ }
+      try { await f.deleteFile(p); } catch { /* nothing to clean */ }
     }
   }
 }

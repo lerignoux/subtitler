@@ -1,0 +1,51 @@
+name: CI
+
+# Two things must stay true for this repo to build on a fresh machine: the browser app
+# lints clean, and the python suite passes. Both are checked here so a pull request
+# cannot be the place that finds out.
+#
+# The image itself is not built here: it installs 6 GB of CUDA torch. `docker build`
+# runs the probes that would catch a broken requirements.txt (see the Dockerfile's
+# `python -c` lines); the deps job below is the cheap version of the same question.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  web:
+    name: lint and test the browser app
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # the linter: app/*.js is plain ES modules with no build step, so an unused
+      # variable or a shadowed global is a bug the browser only reports at click time
+      - run: npm run lint
+      # the node tests import app/ directly (tests/app/ffmpeg_ops.test.mjs)
+      - run: npm run test:js
+
+  python:
+    name: run the python suite
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --upgrade pip uv
+      # Can this dependency set be resolved at all? A torch/torchaudio pair that no
+      # longer exists, or a transformers pin that went missing, says so here in seconds
+      # instead of an hour into a docker build. --dry-run: metadata only, no 6 GB.
+      - name: resolve requirements.txt
+        run: uv pip install --system --dry-run --no-build -r requirements.txt
+      # The suite imports fastapi, uvicorn, httpx and yaml — and none of the STT engine:
+      # torch and transformers load inside load_cohere(), so the suite needs neither.
+      - name: install what the suite imports
+        run: pip install -e ".[test]"
+      - run: python -m pytest tests -q

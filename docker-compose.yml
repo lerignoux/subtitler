@@ -42,6 +42,12 @@ services:
       # rewrite this very mount.
       - ${SUBTITLER_MT_MODELS_DIR:-~/models/subtitler/hy-mt3}:/app/subtitler/models/hy-mt3:ro
       - ./jobs:/app/jobs
+      # Your downloads, for the CLI inside the container:
+      #   docker compose exec subtitler subtitler ~/downloads/input/x.mkv -s fr
+      # The target is /root, not ~: the image runs as root, and compose expands ~ on
+      # the host side only. Read-write, so the .srt lands next to the file; add :ro
+      # if you would rather the container never wrote there.
+      - ${SUBTITLER_DOWNLOADS_DIR:-~/downloads}:/root/downloads
     restart: unless-stopped
 
   hy-mt3:

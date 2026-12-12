@@ -30,7 +30,7 @@ async function init() {
       group.appendChild(o);
     }
     sel.value = health.default_model;
-  } catch (e) {
+  } catch {
     $('#device').textContent = 'API unreachable';
   }
 }
@@ -69,13 +69,13 @@ $('#form').addEventListener('submit', async (e) => {
         const audio = await extractAudio(file, { onProgress: (p) => $('#bar').value = Math.round(p * 100) });
         upload = new File([audio], `${file.name.replace(/\.[^.]+$/, '')}.opus`, { type: 'audio/ogg' });
         $('#jobstatus').textContent = `audio extracted: ${(upload.size / 1e6).toFixed(1)} MB`;
-      } catch (e) {
+      } catch (err) {
         if (file.size > maxUpload) {
-          throw new Error(`local extraction failed (${e.message}) and ${file.name} is `
+          throw new Error(`local extraction failed (${err.message}) and ${file.name} is `
             + `${(file.size / 1e6).toFixed(0)} MB, too large to upload. `
-            + `Run: subtitler "${file.name}" --server ${location.origin} --mux`);
+            + `Run: subtitler "${file.name}" --server ${location.origin} --mux`, { cause: err });
         }
-        $('#jobstatus').textContent = `local extraction failed (${e.message}), uploading the file as is`;
+        $('#jobstatus').textContent = `local extraction failed (${err.message}), uploading the file as is`;
       }
     } else if (file.size > maxUpload) {
       throw new Error(`${file.name} is ${(file.size / 1e6).toFixed(0)} MB, too large for the browser. `
@@ -116,7 +116,7 @@ function followJob(id) {
     let settled = false, socketAlive = false;
     const settle = (fn, value) => { if (!settled) { settled = true; fn(value); } };
 
-    const show = (job) => {
+    const paint = (job) => {
       $('#bar').value = job.progress;
       $('#jobstatus').textContent = `${job.message} — ${job.progress}%`;
     };
@@ -124,7 +124,7 @@ function followJob(id) {
     let ws = null;
     try {
       ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/jobs/${id}`);
-    } catch (e) {
+    } catch {
       ws = null;                     // no WebSocket at all: only the poll runs
     }
     if (ws) {
@@ -133,7 +133,7 @@ function followJob(id) {
         const job = JSON.parse(ev.data);
         if (job.status === 'done') { ws.close(); settle(resolve, job); }
         else if (job.status === 'error') { ws.close(); settle(reject, new Error(job.message)); }
-        else show(job);
+        else paint(job);
       };
       ws.onerror = () => ws.close();
     }
@@ -145,7 +145,7 @@ function followJob(id) {
         if (settled || socketAlive) return;
         if (job.status === 'done') return settle(resolve, job);
         if (job.status === 'error') return settle(reject, new Error(job.message));
-        show(job);
+        paint(job);
         await new Promise((r) => setTimeout(r, 1500));
       }
     })();
@@ -195,7 +195,7 @@ async function browserStep(job, file) {
   show('#browser');
   if (isAudioOnly(file.name, file.type)) {
     $('#browser-bar').hidden = true;
-    status(`${file.name} has no video track: nothing to mux or burn`);
+    say(`${file.name} has no video track: nothing to mux or burn`);
     return;
   }
 
@@ -209,7 +209,7 @@ async function browserStep(job, file) {
   outputs.innerHTML = '';
 
   const label = mode === 'burn' ? 'burning subtitles' : 'adding subtitle track';
-  status(`${label}… (ffmpeg.wasm runs in your browser, this re-encodes locally)`);
+  say(`${label}… (ffmpeg.wasm runs in your browser, this re-encodes locally)`);
   $('#browser-bar').value = 0;
 
   const srtText = await (await fetch(srtUrl)).text();
@@ -226,20 +226,20 @@ async function browserStep(job, file) {
   objectUrls.push(url);
   const outName = `${file.name.replace(/\.[^.]+$/, '')}.${mode === 'burn' ? 'burned' : 'subbed'}.${container}`;
   outputs.appendChild(link(url, `download ${outName}`, outName));
-  status(`${label}: done (${(blob.size / 1e6).toFixed(1)} MB)`);
+  say(`${label}: done (${(blob.size / 1e6).toFixed(1)} MB)`);
 }
 
 async function loadFont(lang) {
   const family = health?.fonts?.[lang];
   if (!family) throw new Error(`no font installed on the server for ${lang}`);
-  status(`loading font ${family}…`);
+  say(`loading font ${family}…`);
   const res = await fetch(`/api/font?lang=${lang}`);
   if (!res.ok) throw new Error(`font for ${lang} unavailable`);
-  const name = (res.headers.get('content-disposition') || '').match(/filename="?([^"]+)/)?.[1] || 'font.ttf';
-  return { name, family, bytes: new Uint8Array(await res.arrayBuffer()) };
+  const fileName = (res.headers.get('content-disposition') || '').match(/filename="?([^"]+)/)?.[1] || 'font.ttf';
+  return { name: fileName, family, bytes: new Uint8Array(await res.arrayBuffer()) };
 }
 
-function status(text) { $('#browser-status').textContent = text; }
+function say(text) { $('#browser-status').textContent = text; }
 function show(sel) { $(sel).hidden = false; }
 function hide(sel) { $(sel).hidden = true; }
 

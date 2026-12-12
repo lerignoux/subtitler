@@ -13,6 +13,7 @@ HY_MT3_FILE=Hy-MT3-30B-A3B-Q4_K_M.gguf
 # path or ~/something — never another machine's /home/<name>.
 #SUBTITLER_HF_MODELS_DIR=~/models/subtitler/hf
 #SUBTITLER_MT_MODELS_DIR=~/models/subtitler/hy-mt3
+#SUBTITLER_DOWNLOADS_DIR=~/downloads/ai   # the folder the container sees as ~/downloads
 
 # An endpoint of your own instead of the container compose starts: another machine,
 # another port, or vLLM.

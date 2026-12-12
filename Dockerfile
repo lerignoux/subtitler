@@ -115,7 +115,7 @@ assert 'cohere_asr_v2' in M, M; print('stt engine cohere_asr_v2 on transformers'
 # pyyaml is not optional: the suite reads docker-compose.yml.
 ARG DEBUG=0
 RUN --mount=type=cache,target=/root/.cache/uv if [ "$DEBUG" = "1" ]; then \
-      uv pip install pytest httpx pyyaml; \
+      uv pip install -e ".[test]"; \
     fi
 
 # The code, once the dependencies are in place: --no-deps because the app's own

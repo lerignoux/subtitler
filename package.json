@@ -1,0 +1,16 @@
+{
+  "name": "subtitler",
+  "private": true,
+  "version": "0.0.0",
+  "description": "browser app served by subtitler: the JS the python image ships",
+  "type": "module",
+  "scripts": {
+    "lint": "eslint .",
+    "test:js": "node --test 'tests/**/*.test.mjs'"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0"
+  }
+}

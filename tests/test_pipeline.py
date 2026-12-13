@@ -215,7 +215,7 @@ def test_a_served_translator_translates_english_itself(sample_video, tmp_path, s
     not machine translation. With a real translation model on tap — Hy-MT3 — every
     target goes through it, English included, and the verbatim transcript stays
     re-usable."""
-    monkeypatch.setattr(pipeline.tr_mod, "_SERVER", "http://hy-mt3:8080")
+    monkeypatch.setattr(pipeline.tr_mod, "_SERVER", "http://llama:8080")
     res = pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", sub_lang="en")
 
     assert stubs["transcribe"]["model"] == "cohere-transcribe-2.0-nano"
@@ -226,7 +226,7 @@ def test_a_served_translator_translates_english_itself(sample_video, tmp_path, s
 def test_a_served_translator_does_not_free_the_stt_weights(sample_video, tmp_path, stubs, monkeypatch):
     """Nothing needs the GPU back: the translator answers in another process."""
     freed = []
-    monkeypatch.setattr(pipeline.tr_mod, "_SERVER", "http://hy-mt3:8080")
+    monkeypatch.setattr(pipeline.tr_mod, "_SERVER", "http://llama:8080")
     monkeypatch.setattr(pipeline, "release_stt", lambda: freed.append(True))
     pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", sub_lang="zh")
 
@@ -235,7 +235,7 @@ def test_a_served_translator_does_not_free_the_stt_weights(sample_video, tmp_pat
 
 def test_the_job_log_names_a_served_translator(sample_video, tmp_path, stubs, monkeypatch):
     seen = []
-    monkeypatch.setattr(pipeline.tr_mod, "_SERVER", "http://hy-mt3:8080")
+    monkeypatch.setattr(pipeline.tr_mod, "_SERVER", "http://llama:8080")
     monkeypatch.setattr(pipeline.tr_mod, "_SERVER_NAME", "Hy-MT3-30B-A3B-IQ2.gguf")
     pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", sub_lang="zh",
                  stage=seen.append)

@@ -98,19 +98,19 @@ means you are debugging an image you already fixed.
 
 ## Serving the translator (Hy-MT3)
 
-`docker-compose.yml` starts both services: the app, and `hy-mt3` (llama.cpp
+`docker-compose.yml` starts both services: the app, and `llama` (llama.cpp
 serving the translator), so the app container never sees its weights. `.env` says
 which backend to use:
 
 ```bash
-cp .env.tpl .env            # MT_BACKEND, HY_MT3_FILE and the two model dirs
+cp .env.tpl .env            # MT_BACKEND, LLAMA_MODEL and the two model dirs
 subtitler mt get 30b        # hf download, but the name is the model
 docker compose up -d
 docker compose exec subtitler python -m subtitler.cli info   # translator: Hy-MT3-30B-A3B-Q4_K_M.gguf (served and reachable)
 ```
 
 `MT_BACKEND=qwen` in `.env` translates with the model in the image instead: the backend
-name is also the `hy-mt3` service's profile, so no translator container starts. It is
+name is also the `llama` service's profile, so no translator container starts. It is
 the one word that decides both halves; the `.env` file selects no compose files or
 profiles of its own.
 
@@ -151,7 +151,7 @@ host needs the same paths exported, since it does not read `.env`.
 | what | where | get it with |
 |---|---|---|
 | Hy-MT3 GGUFs | `~/models/subtitler/hy-mt3/`, or `SUBTITLER_MT_MODELS_DIR` in `.env` | `subtitler mt get 30b` |
-| the `llama-server` binary | not downloaded: the `hy-mt3` service pulls `ghcr.io/ggml-org/llama.cpp:server-b13016`; to build llama.cpp yourself, set `SUBTITLER_LLAMA_SERVER` to it and run `subtitler mt serve` | see `docker-compose.yml` |
+| the `llama-server` binary | not downloaded: the `llama` service pulls `ghcr.io/ggml-org/llama.cpp:server-b13016`; to build llama.cpp yourself, set `SUBTITLER_LLAMA_SERVER` to it and run `subtitler mt serve` | see `docker-compose.yml` |
 | the STT weights | `$HF_HOME`, mounted in the container from `SUBTITLER_HF_MODELS_DIR` | downloaded on first run, or `hf download CohereLabs/cohere-transcribe-2.0` |
 | the in-process Qwen | same `$HF_HOME` | `hf download Qwen/Qwen3-4B-Instruct-2507` |
 
@@ -264,7 +264,7 @@ build proxy does not help there — the running container needs it too:
 environment:
   - HTTP_PROXY=http://192.168.2.3:6665
   - HTTPS_PROXY=http://192.168.2.3:6665
-  - NO_PROXY=localhost,127.0.0.1,hy-mt3
+  - NO_PROXY=localhost,127.0.0.1,llama
 ```
 
 `docker-compose.override.tpl.yml` ships with this enabled. socks5 is fine for
@@ -440,11 +440,11 @@ re-encodes the video with no text at all.
 | `load_audio requires soundfile and soxr, which were not found` | the image predates those two being in requirements.txt — `transformers` does not declare them. Rebuild; `subtitler info` prints an `stt deps:` line naming every one |
 | `Could not load this library: .../torchaudio/lib/libtorchaudio.so` | torch and torchaudio are not the same build. `subtitler info` prints an `stt deps:` line naming it. Rebuild: the Dockerfile installs the pair from one index (`TORCH_INDEX`) |
 | `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but torch's CUDA libraries are not where the loader looks: `LD_LIBRARY_PATH` points at the venv's `nvidia/cublas/lib`. Rebuild with `--no-cache`, or mount the host libs; `subtitler info` prints why cuda is off |
-| a job dies at the translation step with `-> 503:` and no body | the container's HTTP_PROXY was aimed at the translator: `NO_PROXY` must list `localhost,127.0.0.1,hy-mt3`. The code ignores the proxy for that call anyway, so this is an image from before the fix — rebuild it |
+| a job dies at the translation step with `-> 503:` and no body | the container's HTTP_PROXY was aimed at the translator: `NO_PROXY` must list `localhost,127.0.0.1,llama`. The code ignores the proxy for that call anyway, so this is an image from before the fix — rebuild it |
 | `could not load Qwen/Qwen3-4B-Instruct-2507` or a job stuck at 0% "downloading … weights" | the container has no direct internet: runtime proxy in `docker-compose.override.yml` (see Network and model weights) or pre-download into `~/models/subtitler/hf` |
 | `The task translation has been removed from transformers` | an old image built against `transformers>=4.44`. Rebuild (`docker compose build --no-cache`): the translator is a chat model driven by `subtitler/translate.py`, no `translation` pipeline involved |
 | `No solution found when resolving dependencies` / `only transformers<=5.13.0 is available`, or uv source-building numpy until meson blames `Python.h` | a `UV_EXCLUDE_NEWER` in the build args older than the pins: transformers 5.27 and the torch/torchaudio 2.11.0 pair were uploaded after that date, so uv filters them out. Remove the arg (per package: `UV_EXCLUDE_NEWER_PACKAGE`); the image installs wheels only (`--no-build`) |
-| a fr/zh job dies on `http://hy-mt3:8080 -> ...` | the llama.cpp container is not up, or still loading its 19.5 GB (`docker compose logs hy-mt3` waits for "listening on"); `subtitler info` shows which endpoint the app container is actually asking |
+| a fr/zh job dies on `http://llama:8080 -> ...` | the llama.cpp container is not up, or still loading its 19.5 GB (`docker compose logs llama` waits for "listening on"); `subtitler info` shows which endpoint the app container is actually asking |
 | the translated text contains `Traduction en français :` or `**` | an old image without the leak guard, or a translator too small for the prompt shape. The cue is retried with no background information since this branch; check `translator=` in `/api/health` |
 | `-m cohere-*` dies on `cohere_asr_v2` (`KeyError`, or `unsupported model type`) | the installed transformers is older than 5.27, the release that added the model type: `subtitler info` prints the version, and `docker compose build --no-cache subtitler` installs the pinned one |
 | `ImportError: align_word_timestamps requires the torchaudio library` | torchaudio is missing, or torch and torchaudio are not the same build (its ops are compiled against one torch, and loaded from one index). Same fix as the row above |

@@ -310,7 +310,7 @@ def _json(payload):
     return _JsonResponse(payload)
 
 
-def _serve(monkeypatch, url="http://hy-mt3:8080", reply="Bonjour tout le monde"):
+def _serve(monkeypatch, url="http://llama:8080", reply="Bonjour tout le monde"):
     http = ServedHttp(reply)
     monkeypatch.setattr(translate, "_urlopen", http.urlopen)
     translate.configure(server=url)
@@ -421,7 +421,7 @@ def test_a_leaked_cue_is_asked_again_without_context(monkeypatch):
         return next(replies)
 
     monkeypatch.setattr(translate, "_chat", chatty)
-    translate.configure(server="http://hy-mt3:8080")
+    translate.configure(server="http://llama:8080")
     out = translate.translate([Segment(0, 1, "老板就是我")], "zh", "fr")
 
     assert out[0].text == "Le patron, c'est moi."
@@ -435,7 +435,7 @@ def test_a_leaked_cue_keeps_the_shorter_answer(monkeypatch):
     cue, and neither is an empty subtitle."""
     replies = iter(["".join(["x" * 300]), "y" * 50])
     monkeypatch.setattr(translate, "_chat", lambda p, lang=None: next(replies))
-    translate.configure(server="http://hy-mt3:8080")
+    translate.configure(server="http://llama:8080")
     out = translate.translate([Segment(0, 1, "你好")], "zh", "fr")
 
     assert out[0].text == "y" * 50
@@ -444,7 +444,7 @@ def test_a_leaked_cue_keeps_the_shorter_answer(monkeypatch):
 def test_a_clean_cue_is_not_asked_twice(monkeypatch):
     calls = []
     monkeypatch.setattr(translate, "_chat", lambda p, lang=None: (calls.append(p), "Bonjour")[1])
-    translate.configure(server="http://hy-mt3:8080")
+    translate.configure(server="http://llama:8080")
     translate.translate([Segment(0, 1, "你好")], "zh", "fr")
 
     assert len(calls) == 1
@@ -477,11 +477,11 @@ def test_served_down_says_how_to_turn_it_off(monkeypatch):
         raise urllib.error.URLError("connection refused")
 
     monkeypatch.setattr(translate, "_urlopen", refuse)
-    translate.configure(server="http://hy-mt3:8080")
+    translate.configure(server="http://llama:8080")
     with pytest.raises(RuntimeError) as exc:
         translate.translate([Segment(0, 1, "hello")], "en", "fr")
 
-    assert "http://hy-mt3:8080" in str(exc.value)
+    assert "http://llama:8080" in str(exc.value)
     assert MT_SERVER_HINT in str(exc.value)
 
 
@@ -528,7 +528,7 @@ def _gloss(tmp_path, text=GLOSS):
 
 
 def test_terms_come_from_a_file_one_term_per_line(tmp_path, monkeypatch):
-    translate.configure(server="http://hy-mt3:8080", glossary=_gloss(tmp_path))
+    translate.configure(server="http://llama:8080", glossary=_gloss(tmp_path))
 
     assert translate._terms("英伟达的股票") == ["英伟达 translates to Nvidia"]
     assert translate._terms("nothing to see") == []
@@ -536,14 +536,14 @@ def test_terms_come_from_a_file_one_term_per_line(tmp_path, monkeypatch):
 
 def test_an_absent_glossary_says_so(tmp_path, monkeypatch):
     with pytest.raises(FileNotFoundError, match="terms.tsv"):
-        translate.configure(server="http://hy-mt3:8080",
+        translate.configure(server="http://llama:8080",
                             glossary=str(tmp_path / "terms.tsv"))
 
 
 def test_the_glossary_hands_the_cue_to_the_instruction_it_self_wrote(tmp_path, monkeypatch):
     """The card's own wording, not a paraphrase: `{term} translates to {translation}`
     lines above the usual instruction."""
-    translate.configure(server="http://hy-mt3:8080", glossary=_gloss(tmp_path))
+    translate.configure(server="http://llama:8080", glossary=_gloss(tmp_path))
     segs = [Segment(0, 1, "老板就是我"), Segment(1, 2, "英伟达的股票"),
             Segment(2, 3, "今天很好")]
     prompt = translate.served_prompt(segs, 1, "zh", "fr")
@@ -565,7 +565,7 @@ def test_the_glossary_survives_the_retry_for_a_leaked_cue(tmp_path, monkeypatch)
         return "Traduction en français :" if len(calls) == 1 else "Jian-Rou."
 
     monkeypatch.setattr(translate, "_chat", chatty)
-    translate.configure(server="http://hy-mt3:8080", glossary=_gloss(tmp_path))
+    translate.configure(server="http://llama:8080", glossary=_gloss(tmp_path))
     out = translate.translate([Segment(0, 1, "简硬会用吗")], "zh", "fr")
 
     assert out[0].text == "Jian-Rou."
@@ -583,7 +583,7 @@ def test_the_in_process_prompt_gets_the_terms_too(tmp_path, monkeypatch):
 
 
 def test_no_glossary_means_no_reference_block(tmp_path, monkeypatch):
-    translate.configure(server="http://hy-mt3:8080")
+    translate.configure(server="http://llama:8080")
 
     assert translate._terms("英伟达的股票") == []
     prompt = translate.served_prompt([Segment(0, 1, "英伟达")], 0, "zh", "fr")
@@ -592,7 +592,7 @@ def test_no_glossary_means_no_reference_block(tmp_path, monkeypatch):
 
 def test_the_proxy_env_never_reaches_the_translator_call(tmp_path):
     """The container sets HTTP_PROXY for pypi and huggingface, and urllib honours it
-    at import — so a call to http://hy-mt3:8080 would ask the proxy, which has never
+    at import — so a call to http://llama:8080 would ask the proxy, which has never
     resolved that name, and come back 503 with an empty body. The translator is a
     peer service: the request goes out directly, proxy env or not."""
     import json

@@ -73,12 +73,12 @@ MT_GLOSSARY = os.environ.get("SUBTITLER_MT_GLOSSARY", "")
 MT_SERVER = (os.environ.get("SUBTITLER_MT_SERVER") or "").rstrip("/")
 
 # …or name the backend instead of its address, which is what the compose stack
-# does (MT_BACKEND in .env): `hy-mt3` is the llama.cpp service docker-compose.yml
+# does (MT_BACKEND in .env): `llama` is the llama.cpp service docker-compose.yml
 # starts, `qwen` loads the model installed in this image. An address typed out in
 # SUBTITLER_MT_SERVER wins, for a server on another machine or port. Empty means
 # the same as qwen: nothing is served, so nothing is configured.
 MT_BACKEND = (os.environ.get("SUBTITLER_MT_BACKEND") or "").strip().lower()
-MT_BACKENDS = {"hy-mt3": "http://hy-mt3:8080", "qwen": ""}
+MT_BACKENDS = {"llama": "http://llama:8080", "qwen": ""}
 if MT_BACKEND and MT_BACKEND not in MT_BACKENDS:
     raise ValueError(f"SUBTITLER_MT_BACKEND={MT_BACKEND!r} is not one of "
                      f"{', '.join(sorted(MT_BACKENDS))}")
@@ -91,7 +91,7 @@ MT_TEMPERATURE = float(os.environ.get("SUBTITLER_MT_TEMPERATURE", 0))
 
 MT_SERVER_HINT = (
     "the translator is served outside this container: start it (docker compose up -d "
-    "hy-mt3, or MT_BACKEND in .env), or set MT_BACKEND=qwen to translate with the "
+    "llama, or MT_BACKEND in .env), or set MT_BACKEND=qwen to translate with the "
     "model installed in the image"
 )
 

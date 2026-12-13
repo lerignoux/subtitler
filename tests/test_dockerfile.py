@@ -245,10 +245,10 @@ def test_the_served_model_and_backend_are_variables():
     """Choosing 7b over 30b, and served over in-process, is a word in .env — not an
     edit to the compose file."""
     compose = (ROOT / "docker-compose.yml").read_text()
-    assert "${HY_MT3_FILE:-Hy-MT3-30B-A3B-Q4_K_M.gguf}" in compose
+    assert "${LLAMA_MODEL:-Hy-MT3-30B-A3B-Q4_K_M.gguf}" in compose
     assert "subtitler mt list" in compose, "the download names and the file names are the same list"
     assert "SUBTITLER_MT_BACKEND=${MT_BACKEND:-" in compose
-    assert 'profiles: ["${MT_BACKEND:-hy-mt3}"]' in compose, \
+    assert 'profiles: ["${MT_BACKEND:-llama}"]' in compose, \
         "the backend name is what starts the service: one word in .env, not a profile to remember"
 
 
@@ -263,7 +263,7 @@ def test_the_weights_dir_is_a_variable_in_every_chain():
         "because compose leaves ~ alone on the right-hand side of a mount"
     tpl = (ROOT / ".env.tpl").read_text()
     for var in ("SUBTITLER_HF_MODELS_DIR", "SUBTITLER_MT_MODELS_DIR",
-                "SUBTITLER_DOWNLOADS_DIR", "HY_MT3_FILE",
+                "SUBTITLER_DOWNLOADS_DIR", "LLAMA_MODEL",
                 "MT_BACKEND"):
         assert var in tpl, f"{var} must be spelled out somewhere to copy from"
     # one word picks the translator, and it is the same word the service's profile
@@ -285,9 +285,9 @@ def test_the_llama_service_command_starts_at_the_flags():
     """ghcr.io/ggml-org/llama.cpp:server has llama-server as its entrypoint, so
     repeating it is `error: invalid argument: llama-server` and an exited container."""
     base = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
-    cmd = base["services"]["hy-mt3"]["command"]
+    cmd = base["services"]["llama"]["command"]
     assert cmd[0].startswith("-"), f"{cmd[0]!r} would be passed as an argument"
-    assert not any(k in base["services"]["hy-mt3"] for k in ("healthcheck",)), \
+    assert not any(k in base["services"]["llama"] for k in ("healthcheck",)), \
         "the image has no curl: that healthcheck only reports false trouble"
 
 

@@ -294,9 +294,9 @@ def served_default(tgt: str, cue: str = "") -> str:
 
 
 # The Served Translator is a peer service, usually on a compose hostname
-# (http://hy-mt3:8080), and a proxy has never resolved one. urllib honours the
+# (http://llama:8080), and a proxy has never resolved one. urllib honours the
 # proxy environment the container sets for pypi and huggingface, and a proxy that
-# cannot reach hy-mt3 answers 503 with an empty body — so every request here goes
+# cannot reach the translator answers 503 with an empty body — so every request here goes
 # past the proxy. A SUBTITLER_MT_SERVER on another LAN machine is still a local
 # route, not something a filtering proxy is asked to reach.
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))

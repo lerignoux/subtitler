@@ -61,13 +61,13 @@ def test_health_names_a_served_translator_properly(client, monkeypatch):
     answered it."""
     import subtitler.translate as tr
 
-    monkeypatch.setattr(api, "MT_SERVER", "http://hy-mt3:8080")
-    monkeypatch.setattr(tr, "_SERVER", "http://hy-mt3:8080")
+    monkeypatch.setattr(api, "MT_SERVER", "http://llama:8080")
+    monkeypatch.setattr(tr, "_SERVER", "http://llama:8080")
     monkeypatch.setattr(tr, "_SERVER_NAME", "Hy-MT3-30B-A3B-IQ2.gguf")
     body = client.get("/api/health").json()
 
     assert body["translator"] == "Hy-MT3-30B-A3B-IQ2.gguf"
-    assert body["translator_server"] == "http://hy-mt3:8080"
+    assert body["translator_server"] == "http://llama:8080"
 
 
 def test_transcribe_refuses_when_ffmpeg_is_broken(client, monkeypatch):

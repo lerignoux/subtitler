@@ -1,18 +1,11 @@
-# Two services: the app, and llama.cpp serving the translator. `docker compose up`
-# starts both; .env says which translator backend the app talks to (MT_BACKEND) and
-# where the weights live. The translator runs in its own process because a
-# 19.5 GB GGUF is not going onto the GPU the transcriber is using, and its own container
-# does not care which machine it is on.
+# Two services: the app, and llama.cpp serving the translator. MT_BACKEND in .env picks
+# which translator the app talks to, and that word alone starts this container or not.
 #
 #   docker compose up -d
-#   docker compose logs -f hy-mt3      # wait for "listening on" (first start loads 19.5 GB)
-#   docker compose exec subtitler python -m subtitler.cli info
+#   docker compose logs -f llama      # first start: 19.5 GB, wait for "listening on"
+#   docker compose exec subtitler subtitler info     # must say "served and reachable"
 #
-# If a failed attempt left containers behind: docker compose down --remove-orphans
-#
-# `info` must say "… (served and reachable)". If it still says Qwen, MT_BACKEND in
-# .env is not what you think it is, and MT_BACKEND alone decides whether the hy-mt3
-# container starts at all: it is the service's profile name too.
+# Containers left behind by a failed attempt: docker compose down --remove-orphans
 services:
   subtitler:
     container_name: subtitler
@@ -22,52 +15,35 @@ services:
     ports:
       - "8765:80"
     environment:
-      # Which Translator the pipeline uses: hy-mt3 (the service below, over the
-      # compose network) or qwen (in-process, weights in $HF_HOME). It is also the
-      # profile name below, so MT_BACKEND=qwen stops this container starting.
-      - SUBTITLER_MT_BACKEND=${MT_BACKEND:-hy-mt3}
-      # An endpoint of your own wins over the backend name: another machine, a
-      # different port, or vLLM. Empty = use SUBTITLER_MT_BACKEND.
+      # llama = the service below; qwen = the model installed in this image, no
+      # translator container. An address in SUBTITLER_MT_SERVER wins over both.
+      - SUBTITLER_MT_BACKEND=${MT_BACKEND:-llama}
       - SUBTITLER_MT_SERVER=${SUBTITLER_MT_SERVER:-}
-      # What a `path=` in POST /api/transcribe may read: the downloads mount below.
-      # The jobs dir is always allowed, so an upload is addressed the same way.
+      # what a `path=` in POST /api/transcribe may read; ./jobs is always allowed
       - SUBTITLER_INPUT_DIRS=/root/downloads
     volumes:
-      # The weights dir on the host. ~ is the home of whoever runs compose, so the
-      # default finds ~/models/subtitler on any machine; .env overrides it, and a
-      # path written there must be absolute or ~-prefixed — never another machine's
-      # /home/<name>, which is how `statfs … no such file or directory` happens.
       - ${SUBTITLER_HF_MODELS_DIR:-~/models/subtitler}/hf:/app/models
-      # The GGUFs the service below serves, mounted where mt.py looks by default:
-      # the package dir inside the image (/app/subtitler/models/hy-mt3), not somewhere
-      # invented for the mount. mt.py has no env var here on purpose — the app's own
-      # environment is interpolated into its volumes, so an env-named volume var would
-      # rewrite this very mount.
+      # The GGUFs the translator serves, where mt.py looks by default: the package dir
+      # inside the image. Not env-named on purpose — the app's own environment is
+      # interpolated into its volumes, so an env-named volume would remount this one.
       - ${SUBTITLER_MT_MODELS_DIR:-~/models/subtitler/hy-mt3}:/app/subtitler/models/hy-mt3:ro
       - ./jobs:/app/jobs
-      # Your downloads, for the CLI inside the container:
+      # read-write, so the CLI inside can write its .srt next to the file it read:
       #   docker compose exec subtitler subtitler ~/downloads/input/x.mkv -s fr
-      # The target is /root, not ~: the image runs as root, and compose expands ~ on
-      # the host side only. Read-write, so the .srt lands next to the file; add :ro
-      # if you would rather the container never wrote there.
       - ${SUBTITLER_DOWNLOADS_DIR:-~/downloads}:/root/downloads
     restart: unless-stopped
 
-  hy-mt3:
-    # The profile is what makes `docker compose up` start this service, and it is the
-    # backend's own name: MT_BACKEND in .env is the one switch, and MT_BACKEND=qwen
-    # means no translator container. (Interpolation in `profiles:` is Compose v2.)
-    profiles: ["${MT_BACKEND:-hy-mt3}"]
-    # `:server` is llama.cpp's own image and contains only llama-server, with that
-    # binary as its entrypoint — so the command starts at the flags, not the name
-    # (passing `llama-server` here is how the container exits on `invalid argument:
-    # llama-server`). It needs a build that knows hy_v3 (release 2025-11 or later).
+  llama:
+    # the profile is MT_BACKEND, so one word in .env starts this service or not
+    profiles: ["${MT_BACKEND:-llama}"]
+    # `:server`'s entrypoint is llama-server, so the command starts at the flags;
+    # it needs a build that knows hy_v3 (release 2025-11 or later)
     image: ghcr.io/ggml-org/llama.cpp:server
     command:
       - -m
-      # HY_MT3_FILE in .env picks which GGUF: `subtitler mt list` prints the names
-      # and the files they are, and the same names work in `subtitler mt get 30b`
-      - /models/${HY_MT3_FILE:-Hy-MT3-30B-A3B-Q4_K_M.gguf}
+      # LLAMA_MODEL in .env picks the GGUF; `subtitler mt list` names them, and the same
+      # names work in `subtitler mt get 30b`
+      - /models/${LLAMA_MODEL:-Hy-MT3-30B-A3B-Q4_K_M.gguf}
       - --jinja        # the chat template comes from the model, do not replace it
       - -c
       - "8192"         # one cue plus the cues around it
@@ -86,6 +62,5 @@ services:
     shm_size: 8gb
     mem_reservation: 24g
     restart: unless-stopped
-    # No healthcheck: the image has no curl to answer with, and `subtitler info` or
-    # GET /api/health already reports whether the translator answers. Wait for
-    # "listening on" in `docker compose logs hy-mt3` — a 19.5 GB model takes a while.
+    # no healthcheck: the image has no curl. `subtitler info` or GET /api/health says
+    # whether the translator answers.

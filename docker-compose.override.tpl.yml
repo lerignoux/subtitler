@@ -30,13 +30,13 @@ services:
       # without these, a fr/zh job dies when it fetches Qwen/Qwen3-4B-Instruct-2507
       - HTTP_PROXY=http://192.168.2.3:6665
       - HTTPS_PROXY=http://192.168.2.3:6665
-      # hy-mt3 must be in here or the proxy eats the translator call
-      - NO_PROXY=localhost,127.0.0.1,hy-mt3
+      # llama must be in here or the proxy eats the translator call
+      - NO_PROXY=localhost,127.0.0.1,llama
       # another translator, or a wider context window, without rebuilding:
       # - SUBTITLER_MT_MODEL=Qwen/Qwen3-1.7B
       # - SUBTITLER_MT_CONTEXT=4
       # ... or a translator too big for this container's GPU, answered by the
-      # hy-mt3 service in docker-compose.yml (MT_BACKEND in .env), or by a server
+      # llama service in docker-compose.yml (MT_BACKEND in .env), or by a server
       # of your own: - SUBTITLER_MT_SERVER=http://192.168.2.9:8080
       # socks5 is fine for curl but python requests needs pysocks, prefer the http one
       # - ALL_PROXY=socks5://192.168.2.3:6666

@@ -1,13 +1,13 @@
 # Copy to .env and edit: docker compose reads it, and the CLI on the host does not
 # (export the same names, see README "Run without Docker").
 
-# The translator: hy-mt3 (a llama.cpp container compose starts) or qwen (in the app,
+# The translator: llama (a llama.cpp container compose starts) or qwen (in the app,
 # no extra container). MT_BACKEND alone decides whether that container starts.
-MT_BACKEND=hy-mt3
+MT_BACKEND=llama
 
 # Which GGUF that container loads: `subtitler mt list` prints the names, and the same
 # names work in `subtitler mt get 30b`.
-HY_MT3_FILE=Hy-MT3-30B-A3B-Q4_K_M.gguf
+LLAMA_MODEL=Hy-MT3-30B-A3B-Q4_K_M.gguf
 
 # Where the weights live on this machine, if not ~/models/subtitler. Use an absolute
 # path or ~/something — never another machine's /home/<name>.

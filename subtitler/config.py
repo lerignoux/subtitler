@@ -58,8 +58,9 @@ AUDIO_LANGS = ["auto", "fr", "zh", "en", "ja", "es"]
 SUB_LANGS = ["fr", "zh", "en"]
 
 # The translator: a chat model, not an NMT model, because it is given the cues
-# around each cue (see subtitler/translate.py). In-process model, ~8GB in bf16.
-MT_MODEL = os.environ.get("SUBTITLER_MT_MODEL") or "Qwen/Qwen3-4B-Instruct-2507"
+# around each cue (see subtitler/translate.py). It is always served by another
+# process — llama.cpp in docker-compose.yml — so the weights never land in this
+# container and the model can be bigger than its GPU.
 MT_CONTEXT_CUES = int(os.environ.get("SUBTITLER_MT_CONTEXT", 2))   # cues before/after
 
 # Hy-MT3's "Terminology" instruction: `term<TAB>translation` lines, one per line,
@@ -67,32 +68,20 @@ MT_CONTEXT_CUES = int(os.environ.get("SUBTITLER_MT_CONTEXT", 2))   # cues before
 # what the small sizes hear as syllables without them. Empty = no glossary.
 MT_GLOSSARY = os.environ.get("SUBTITLER_MT_GLOSSARY", "")
 
-# A translator served by another process: any OpenAI-compatible endpoint
-# (llama.cpp's llama-server, vLLM, SGLang). Set this and the weights leave this
-# container, which is what makes a model too big for its GPU usable.
-MT_SERVER = (os.environ.get("SUBTITLER_MT_SERVER") or "").rstrip("/")
-
-# …or name the backend instead of its address, which is what the compose stack
-# does (MT_BACKEND in .env): `llama` is the llama.cpp service docker-compose.yml
-# starts, `qwen` loads the model installed in this image. An address typed out in
-# SUBTITLER_MT_SERVER wins, for a server on another machine or port. Empty means
-# the same as qwen: nothing is served, so nothing is configured.
-MT_BACKEND = (os.environ.get("SUBTITLER_MT_BACKEND") or "").strip().lower()
-MT_BACKENDS = {"llama": "http://llama:8080", "qwen": ""}
-if MT_BACKEND and MT_BACKEND not in MT_BACKENDS:
-    raise ValueError(f"SUBTITLER_MT_BACKEND={MT_BACKEND!r} is not one of "
-                     f"{', '.join(sorted(MT_BACKENDS))}")
-MT_SERVER = MT_SERVER or MT_BACKENDS.get(MT_BACKEND, "")
+# Where the translator answers: any OpenAI-compatible endpoint (llama.cpp's
+# llama-server speaks it natively). BACKEND_URL in .env points it at a server on
+# another machine or port; the default is the compose service by name.
+BACKEND_URL = (os.environ.get("BACKEND_URL") or "http://llama:9931").rstrip("/")
 
 # Subtitles want one stable reading of a cue, not a fresh one every run, so the
 # served translator runs greedy. Hy-MT3's own card suggests temperature 0.7,
 # top_p 1.0, top_k -1 for the 30B-A3B model; 0 is allowed and reproducible.
 MT_TEMPERATURE = float(os.environ.get("SUBTITLER_MT_TEMPERATURE", 0))
 
-MT_SERVER_HINT = (
-    "the translator is served outside this container: start it (docker compose up -d "
-    "llama, or MT_BACKEND in .env), or set MT_BACKEND=qwen to translate with the "
-    "model installed in the image"
+BACKEND_HINT = (
+    "the translator answers over HTTP and did not answer: start it "
+    "(docker compose up -d), wait for its 19.5 GB to load (docker compose logs llama), "
+    "or put the address of one that is running in BACKEND_URL"
 )
 
 # Prompt language names: the subtitle targets above, plus the audio languages

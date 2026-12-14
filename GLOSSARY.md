@@ -92,15 +92,12 @@ The model that rewrites cues into the Subtitle language, one Cue at a time with 
 neighbours as context.
 _Avoid_: translation model, MT, NLLB (that was the one we dropped)
 
-**In-process Translator**:
-A Translator loaded into this process (transformers + torch): nothing else to run,
-but its weights want the GPU the Engine is using, and the two take turns on it.
-
-**Served Translator**:
-A Translator answering over HTTP from another process or machine (llama.cpp's
-llama-server, vLLM). Its weights are not this container's problem, so it can be
-much bigger than the GPU.
-_Avoid_: remote translator (that is the CLI talking to another Subtitler)
+**Translator**:
+The chat model that turns a Cue into another language, answered over HTTP by
+llama.cpp at `BACKEND_URL`. Its weights are not this container's problem, so it can
+be much bigger than the GPU the Engine is on.
+_Avoid_: remote translator (that is the CLI talking to another Subtitler),
+in-process translator (there is no such thing any more)
 
 **Model name**:
 The `7b`, `30b`, `30b-iq2` in `subtitler mt serve NAME`: one name for a GGUF, its
@@ -120,13 +117,13 @@ translated too, the neighbouring cues answered for, markdown around the text. A 
 that leaks is retried with no Background information at all, which is the only shape
 every size of model obeys.
 
-**Endpoint (MT server)**:
-The OpenAI-compatible address a Served Translator answers on
-(`SUBTITLER_MT_SERVER`, `--mt-server`).
+**Backend URL**:
+The OpenAI-compatible address the Translator answers on (`BACKEND_URL`, default
+`http://llama:9931` — the service docker-compose.yml names).
 
 ### Deploying
 
 **Models folder**:
 The volume the weights are downloaded into, one subfolder per model, so a model can be deleted without touching the others.
-The GGUFs a Served Translator loads live in `./models/hy-mt3`; Engine and in-process
-weights in `$HF_HOME` (`/app/models` in the container, both mounted from the host).
+The GGUFs the Translator loads live in `./models/hy-mt3`; Engine weights in
+`$HF_HOME` (`/app/models` in the container, both mounted from the host).

@@ -2,7 +2,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 import subtitler.api as api
-from subtitler.config import MT_MODEL
 from subtitler.pipeline import Result
 
 
@@ -50,9 +49,8 @@ def test_health_reports_device_models_and_wasm(client):
     assert body["ffmpeg"] == {"ok": True, "error": ""}
     # a container without these keys is running the pre-chat-model image: /api/health
     # is how you tell a stale image from a translation that really did not improve
-    assert body["translator"] == MT_MODEL
+    assert body["backend_url"] == "http://llama:9931"
     assert isinstance(body["translator_ready"], bool)
-    assert body["translator_server"] is None
     assert body["source"].endswith("/subtitler")
 
 
@@ -61,13 +59,12 @@ def test_health_names_a_served_translator_properly(client, monkeypatch):
     answered it."""
     import subtitler.translate as tr
 
-    monkeypatch.setattr(api, "MT_SERVER", "http://llama:8080")
-    monkeypatch.setattr(tr, "_SERVER", "http://llama:8080")
-    monkeypatch.setattr(tr, "_SERVER_NAME", "Hy-MT3-30B-A3B-IQ2.gguf")
+    monkeypatch.setattr(tr, "_BACKEND", "http://llama:8080")
+    monkeypatch.setattr(tr, "_BACKEND_NAME", "Hy-MT3-30B-A3B-IQ2.gguf")
     body = client.get("/api/health").json()
 
     assert body["translator"] == "Hy-MT3-30B-A3B-IQ2.gguf"
-    assert body["translator_server"] == "http://llama:8080"
+    assert body["backend_url"] == "http://llama:8080"
 
 
 def test_transcribe_refuses_when_ffmpeg_is_broken(client, monkeypatch):
@@ -303,13 +300,12 @@ def test_the_mt_flags_travel_from_the_form_to_the_pipeline(client, tmp_path, mon
     terms.write_text("英伟达\tNvidia\n", encoding="utf-8")
 
     job_id = client.post("/api/transcribe",
-                         data={"path": str(terms), "mt_server": "http://127.0.0.1:8080",
-                               "mt_model": "Hy-MT3-30B", "mt_context": "4",
+                         data={"path": str(terms), "backend_url": "http://127.0.0.1:9931",
+                               "mt_context": "4",
                                "mt_glossary": "terms.tsv"}).json()["job_id"]
     _wait(client, job_id)
 
-    assert seen["translate_server"] == "http://127.0.0.1:8080"
-    assert seen["translate_model"] == "Hy-MT3-30B"
+    assert seen["backend_url"] == "http://127.0.0.1:9931"
     assert seen["translate_context"] == 4
     assert str(seen["translate_glossary"]).endswith("terms.tsv")
 

@@ -24,12 +24,13 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .config import (AUDIO_LANGS, INPUT_DIRS, MAX_UPLOAD_BYTES, MT_SERVER, SUB_LANGS,
+from .config import (AUDIO_LANGS, BACKEND_URL, INPUT_DIRS, MAX_UPLOAD_BYTES,
+                     SUB_LANGS,
                      cuda_status, detect_device, font_for, stt_model, stt_models)
 from .media import check_tools
 from .pipeline import run
 from .transcribe import default_model
-from .translate import is_served as translator_served
+from .translate import backend as translator_url
 from .translate import model_id as translator_id
 from .translate import ready as translator_ready
 
@@ -51,9 +52,8 @@ async def lifespan(app: FastAPI):
     # the image copies the package at build time, so this is the only way to see from
     # `docker compose logs` which code the container really started
     print(f"subtitler {app.version}: translator={translator_id()} "
-          f"({'served' if translator_served() else 'in process'}, "
-          f"{'reachable' if translator_ready() else 'not reachable'}) "
-          f"source={Path(__file__).resolve().parent}", flush=True)
+          f"({'reachable' if translator_ready() else 'NOT reachable'} "
+          f"at {translator_url()}) source={Path(__file__).resolve().parent}", flush=True)
     yield
 
 
@@ -74,7 +74,7 @@ def health():
             "default_model": default_model(), "audio_languages": AUDIO_LANGS,
             "subtitle_languages": SUB_LANGS,
             "translator": translator_id(),
-            "translator_server": MT_SERVER or None,
+            "backend_url": translator_url(),
             "translator_ready": translator_ready(),
             "source": str(Path(__file__).resolve().parent),
             "wasm": WASM_CORE.exists(),
@@ -91,8 +91,7 @@ def transcribe_endpoint(
     language: str = Form("auto"),
     sub_lang: str = Form(""),
     formats: str = Form("srt,vtt,json"),
-    mt_server: str = Form(""),
-    mt_model: str = Form(""),
+    backend_url: str = Form(""),
     mt_context: int = Form(0),
     mt_glossary: str = Form(""),
 ):
@@ -102,7 +101,8 @@ def transcribe_endpoint(
     MAX_UPLOAD_BYTES), `path=` names a file that is already on the server, in the jobs
     dir or an INPUT_DIRS mount. The second one is how a client with no docker socket
     processes a 40 GB recording: put the file where the container can see it, and post
-    the path. The mt_* fields are the CLI's --mt-* flags.
+    the path. `backend_url` is the one place a run asks for a translator somewhere
+    other than BACKEND_URL; the mt_* fields are the CLI's --mt-* flags.
     """
     if not ffmpeg_ok:
         raise HTTPException(503, f"ffmpeg toolchain unusable: {ffmpeg_error}")
@@ -143,8 +143,7 @@ def transcribe_endpoint(
     background.add_task(
         _execute, job_id, src, job_dir, model, language or "auto", sub_lang or None,
         [x.strip() for x in formats.split(",") if x.strip()],
-        {"translate_server": mt_server or None,
-         "translate_model": mt_model or None,
+        {"backend_url": backend_url or None,
          "translate_context": mt_context or None,
          "translate_glossary": _on_server(mt_glossary) if mt_glossary else None},
     )

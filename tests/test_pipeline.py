@@ -4,7 +4,6 @@ from pathlib import Path
 import pytest
 
 import subtitler.pipeline as pipeline
-from subtitler.config import MT_MODEL
 from subtitler.transcribe import Segment, Transcript, model_is_cached
 from subtitler.media import extract_audio, probe
 from tests.conftest import needs_ffmpeg
@@ -89,17 +88,12 @@ def test_run_same_language_skips_translation(sample_video, tmp_path, stubs):
     assert stubs["translate"] is None
 
 
-def test_stt_weights_are_freed_for_the_translator(sample_video, tmp_path, stubs, monkeypatch):
-    """A 2B transcriber and a 4B translator do not share a 12GB card, so the stages take turns."""
+def test_the_transcriber_keeps_its_weights_whatever_the_target_is(sample_video, tmp_path, stubs, monkeypatch):
+    """Nothing frees the GPU any more: the translator is another process, so a 2B
+    transcriber and its weights stay where they are however many cues are translated."""
     freed = []
-    monkeypatch.setattr(pipeline, "release_stt", lambda: freed.append(True))
+    monkeypatch.setattr("subtitler.transcribe.release", lambda: freed.append(True))
     pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", sub_lang="zh")
-    assert freed == [True]
-
-
-def test_stt_weights_stay_loaded_when_nothing_translates(sample_video, tmp_path, stubs, monkeypatch):
-    freed = []
-    monkeypatch.setattr(pipeline, "release_stt", lambda: freed.append(True))
     pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", sub_lang="fr")
     assert freed == []
 
@@ -192,22 +186,8 @@ def test_run_accepts_the_compressed_audio_upload(opus_upload, tmp_path, stubs):
     assert res.files["srt"].exists()
 
 
-def test_the_job_log_names_the_translator_it_used(sample_video, tmp_path, stubs):
-    """A bad translation and a stale image look the same in the output; the job log
-    is what tells them apart."""
-    seen = []
-    pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", sub_lang="zh",
-                 stage=seen.append)
-    assert [m for m in seen if m.startswith("translating") and MT_MODEL in m] == [
-        f"translating fr -> zh with {MT_MODEL}"]
 
 
-def test_a_job_that_asks_for_nothing_uses_the_default_translator(sample_video, tmp_path, stubs):
-    """--mt-model must not leak into the next job."""
-    pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", sub_lang="zh",
-                 translate_model="Qwen/Qwen3-1.7B")
-    pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", sub_lang="zh")
-    assert pipeline.tr_mod.model_id() == MT_MODEL
 
 
 def test_a_served_translator_translates_english_itself(sample_video, tmp_path, stubs, monkeypatch):
@@ -215,7 +195,7 @@ def test_a_served_translator_translates_english_itself(sample_video, tmp_path, s
     not machine translation. With a real translation model on tap — Hy-MT3 — every
     target goes through it, English included, and the verbatim transcript stays
     re-usable."""
-    monkeypatch.setattr(pipeline.tr_mod, "_SERVER", "http://llama:8080")
+    monkeypatch.setattr(pipeline.tr_mod, "_BACKEND", "http://llama:8080")
     res = pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", sub_lang="en")
 
     assert stubs["transcribe"]["model"] == "cohere-transcribe-2.0-nano"
@@ -223,20 +203,12 @@ def test_a_served_translator_translates_english_itself(sample_video, tmp_path, s
     assert res.subtitle_language == "en"
 
 
-def test_a_served_translator_does_not_free_the_stt_weights(sample_video, tmp_path, stubs, monkeypatch):
-    """Nothing needs the GPU back: the translator answers in another process."""
-    freed = []
-    monkeypatch.setattr(pipeline.tr_mod, "_SERVER", "http://llama:8080")
-    monkeypatch.setattr(pipeline, "release_stt", lambda: freed.append(True))
-    pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", sub_lang="zh")
-
-    assert freed == []
 
 
 def test_the_job_log_names_a_served_translator(sample_video, tmp_path, stubs, monkeypatch):
     seen = []
-    monkeypatch.setattr(pipeline.tr_mod, "_SERVER", "http://llama:8080")
-    monkeypatch.setattr(pipeline.tr_mod, "_SERVER_NAME", "Hy-MT3-30B-A3B-IQ2.gguf")
+    monkeypatch.setattr(pipeline.tr_mod, "_BACKEND", "http://llama:8080")
+    monkeypatch.setattr(pipeline.tr_mod, "_BACKEND_NAME", "Hy-MT3-30B-A3B-IQ2.gguf")
     pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", sub_lang="zh",
                  stage=seen.append)
 

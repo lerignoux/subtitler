@@ -8,7 +8,8 @@ from pathlib import Path
 
 from .config import (AUDIO_LANGS, CHUNK_MINS, DEFAULT_MODEL, STT_MODELS, SUB_LANGS,
                      cuda_status, detect_device, stt_models)
-from .translate import is_served, ready as translator_ready
+from .translate import backend as translator_url
+from .translate import ready as translator_ready
 from .translate import model_id as translator_id
 from .transcribe import cohere_ready, default_model
 
@@ -39,11 +40,10 @@ def build_parser() -> argparse.ArgumentParser:
                         "uploads only that, then muxes/burns locally (for files too big for the browser)")
     p.add_argument("--device", default=None, choices=["cuda", "cpu"])
     p.add_argument("--keep-audio", action="store_true", help="keep the extracted wav")
-    p.add_argument("--mt-model", default=None, metavar="ID",
-                   help="translator for non-verbatim output (default: the model in config.py)")
-    p.add_argument("--mt-server", default=None, metavar="URL",
-                   help="translate with a model served elsewhere: an OpenAI-compatible "
-                        "endpoint (llama.cpp's llama-server, vLLM) serving e.g. Hy-MT3")
+    p.add_argument("--backend-url", default=None, metavar="URL",
+                   help="where the translator answers (OpenAI-compatible: llama.cpp's "
+                        "llama-server serving e.g. Hy-MT3). Default BACKEND_URL in the "
+                        "environment, http://llama:9931 in the compose stack")
     p.add_argument("--mt-context", type=int, default=None, metavar="N",
                    help="cues before/after each cue that the translator sees (default 2)")
     p.add_argument("--mt-glossary", default=None, metavar="FILE",
@@ -73,7 +73,7 @@ def mt_parser() -> argparse.ArgumentParser:
     get.add_argument("--dest", default=None, help="where the GGUF goes (default: the models dir)")
     serve = sub.add_parser("serve", help="run llama-server for one model")
     serve.add_argument("name", metavar="NAME")
-    serve.add_argument("--port", type=int, default=8083)
+    serve.add_argument("--port", type=int, default=9931)
     serve.add_argument("--threads", type=int, default=0, help="CPU threads (default: all)")
     serve.add_argument("--gpu", action="store_true", help="offload every layer to the GPU")
     serve.add_argument("--print", action="store_true", help="print the command, do not run it")
@@ -104,7 +104,7 @@ def _mt_cmd(args, cmd: str, mt) -> int:
         print(f"models dir: {mt.models_dir()}")
         for name in mt.MODELS:
             print("  " + mt.summary(name))
-        print(f"serve with: subtitler mt serve NAME --port 8083")
+        print(f"serve with: subtitler mt serve NAME --port 9931")
         return 0
     if cmd == "get":
         cmd = mt.download(args.name, Path(args.dest) if args.dest else None)
@@ -155,11 +155,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if argv and argv[0] == "info":
         dev = detect_device()
-        translator_state = ("served and reachable" if is_served() and translator_ready()
-                            else "served, not reachable" if is_served()
-                            else "weights cached" if translator_ready()
-                            else "weights not downloaded")
         print(f"device: {dev}")
+        print(f"translator: "
+              f"{'reachable' if translator_ready() else 'NOT reachable'} "
+              f"at {translator_url()}")
         gpu_ok, gpu_reason = cuda_status()
         if not gpu_ok:
             print(f"  gpu: {gpu_reason}")
@@ -188,9 +187,8 @@ def main(argv: list[str] | None = None) -> int:
                  else f"{CHUNK_MINS:g} min, cut at a silence (SUBTITLER_CHUNK_MINS)"))
         print(f"audio languages: {', '.join(AUDIO_LANGS)}")
         print(f"subtitle languages: {', '.join(SUB_LANGS)}")
-        print(f"translator: {translator_id()} ({translator_state})")
 
-        print(f"  served models ({models_dir()}):")
+        print(f"  translator models ({models_dir()}):")
         for name in mt.MODELS:
             print(f"    {mt.summary(name)}")
         return 0
@@ -229,8 +227,7 @@ def main(argv: list[str] | None = None) -> int:
                     sub_lang=args.sub_lang, formats=formats, burn_in=args.burn, mux=args.mux,
                     device=args.device,
                     keep_audio=args.keep_audio,
-                    translate_model=args.mt_model, translate_context=args.mt_context,
-                    translate_server=args.mt_server,
+                    backend_url=args.backend_url, translate_context=args.mt_context,
                     translate_glossary=args.mt_glossary,
                     progress=None if args.json else _progress,
                     stage=None if args.json else (lambda msg: print(f"  {msg}...")),

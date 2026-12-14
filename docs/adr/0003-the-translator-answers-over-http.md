@@ -1,5 +1,8 @@
 # The translator answers over HTTP, not in the container
 
+> Superseded by ADR 0005: the served way became the only way, and the in-process
+> half described below is gone.
+
 The Qwen translator was chosen because it could be loaded in-process: 8 GB of
 weights, one more dependency (torch), and the GPU that Whisper is already using —
 the two take turns on it. That caps the translator at what one card can hold, and

@@ -241,15 +241,19 @@ def test_requirements_pin_the_transformers_that_has_the_model_type():
     assert re.search(r"^transformers>=5\.27", req, re.M), req
 
 
-def test_the_served_model_and_backend_are_variables():
-    """Choosing 7b over 30b, and served over in-process, is a word in .env — not an
-    edit to the compose file."""
+def test_the_served_model_and_its_address_are_variables():
+    """Choosing 7b over 30b is a word in .env, and so is the address of a translator
+    that lives somewhere other than the compose service — not an edit to the compose
+    file."""
     compose = (ROOT / "docker-compose.yml").read_text()
     assert "${LLAMA_MODEL:-Hy-MT3-30B-A3B-Q4_K_M.gguf}" in compose
     assert "subtitler mt list" in compose, "the download names and the file names are the same list"
-    assert "SUBTITLER_MT_BACKEND=${MT_BACKEND:-" in compose
-    assert 'profiles: ["${MT_BACKEND:-llama}"]' in compose, \
-        "the backend name is what starts the service: one word in .env, not a profile to remember"
+    assert "BACKEND_URL=${BACKEND_URL:-}" in compose, \
+        "empty keeps the default in config.py: one default, not two"
+    assert "MT_BACKEND" not in compose, \
+        "there is nothing to choose: the app always calls the translator over HTTP"
+    assert 'profiles:' not in compose, \
+        "the translator is not optional, so compose does not need a profile to start it"
 
 
 def test_the_weights_dir_is_a_variable_in_every_chain():
@@ -264,7 +268,7 @@ def test_the_weights_dir_is_a_variable_in_every_chain():
     tpl = (ROOT / ".env.tpl").read_text()
     for var in ("SUBTITLER_HF_MODELS_DIR", "SUBTITLER_MT_MODELS_DIR",
                 "SUBTITLER_DOWNLOADS_DIR", "LLAMA_MODEL",
-                "MT_BACKEND"):
+                "BACKEND_URL"):
         assert var in tpl, f"{var} must be spelled out somewhere to copy from"
     # one word picks the translator, and it is the same word the service's profile
     # uses; .env is not a way to choose compose files or compose profiles
@@ -289,6 +293,23 @@ def test_the_llama_service_command_starts_at_the_flags():
     assert cmd[0].startswith("-"), f"{cmd[0]!r} would be passed as an argument"
     assert not any(k in base["services"]["llama"] for k in ("healthcheck",)), \
         "the image has no curl: that healthcheck only reports false trouble"
+
+
+def test_the_translator_address_is_the_compose_service():
+    """config.py's default has to be the service docker-compose.yml names, or a plain
+    `docker compose up` reaches nothing."""
+    import re
+    import subprocess
+    import sys
+
+    from subtitler.config import BACKEND_URL
+
+    base = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    host, _, port = BACKEND_URL.rsplit("//", 1)[-1].partition(":")
+    assert host in base["services"], f"{BACKEND_URL} names no service"
+    published = base["services"][host]["ports"][0]
+    assert published.split(":")[1] == port, f"{published} does not listen on :{port}"
+    assert BACKEND_URL == "http://llama:9931", "llama.cpp's own default port"
 
 
 def test_no_volume_is_interpolated_from_the_service_environment():

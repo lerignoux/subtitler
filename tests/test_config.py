@@ -7,7 +7,7 @@ import sys
 import pytest
 
 ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
-READ = "import subtitler.config as c; print(repr((c.MT_BACKEND, c.MT_SERVER)))"
+READ = "import subtitler.config as c; print(repr(c.BACKEND_URL))"
 
 
 def _config(**env):
@@ -18,27 +18,16 @@ def _config(**env):
     return eval(out.stdout.strip())
 
 
-def test_a_backend_name_resolves_to_the_compose_service():
-    assert _config(SUBTITLER_MT_BACKEND="llama") == ("llama", "http://llama:8080")
-    assert _config(SUBTITLER_MT_BACKEND="qwen") == ("qwen", "")
+def test_the_translator_is_the_compose_service_by_name():
+    """Nothing chooses a backend: the app calls the llama service by name, on
+    llama.cpp's own port. A default that works needs no .env at all."""
+    assert _config() == "http://llama:9931"
 
 
-def test_an_endpoint_of_your_own_beats_the_name():
-    assert _config(SUBTITLER_MT_BACKEND="llama",
-                   SUBTITLER_MT_SERVER="http://192.168.2.9:8080/") == (
-        "llama", "http://192.168.2.9:8080")
-
-
-def test_no_backend_means_the_model_in_the_image():
-    assert _config() == ("", "")
-
-
-def test_a_typo_in_the_backend_name_fails_at_startup_not_at_the_first_job():
-    child = {**os.environ, "PYTHONPATH": str(ROOT), "SUBTITLER_MT_BACKEND": "hymt3"}
-    out = subprocess.run([sys.executable, "-c", READ], cwd=ROOT, env=child,
-                         capture_output=True, text=True)
-    assert out.returncode != 0
-    assert "llama, qwen" in out.stderr, "the choices must be named in the error"
+def test_backend_url_is_the_one_override_for_a_translator_elsewhere():
+    assert _config(BACKEND_URL="http://192.168.2.9:9931/") == "http://192.168.2.9:9931"
+    # docker-compose.yml passes BACKEND_URL through, empty when .env does not set it
+    assert _config(BACKEND_URL="") == "http://llama:9931"
 
 
 def test_a_whisper_name_says_the_engine_was_removed():

@@ -11,7 +11,7 @@ from . import subtitles as sub_mod
 from . import translate as tr_mod
 from .config import DEFAULT_MODEL
 from .media import extract_audio, mux_subtitles, probe, subtitle_output_ext
-from .transcribe import Transcript, model_is_cached, release as release_stt, transcribe
+from .transcribe import Transcript, model_is_cached, transcribe
 
 
 @dataclass
@@ -49,14 +49,14 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
         audio_lang: str = "auto", sub_lang: str | None = None,
         formats: list[str] | None = None, burn_in: bool = False, mux: bool = False,
         device: str | None = None, keep_audio: bool = False,
-        translate_model: str | None = None, translate_context: int | None = None,
-        translate_server: str | None = None, translate_glossary: str | None = None,
+        backend_url: str | None = None, translate_context: int | None = None,
+        translate_glossary: str | None = None,
         progress=None, stage=None) -> Result:
     """source -> wav -> transcribe -> (optional translate) -> srt/vtt/json -> (optional burn).
 
     sub_lang: None = same language as the audio. Any other target is the Translator's
-    doing (in-process --mt-model, or served with --mt-server / MT_SERVER): the
-    transcriber only ever says what it heard, in the audio's own language.
+    doing (BACKEND_URL, or --backend-url for one run): the transcriber only ever says
+    what it heard, in the audio's own language.
     """
     t0 = time.time()
     stage = stage or (lambda msg: None)
@@ -66,9 +66,7 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
 
     # always configure: a job that does not ask for a translator must not inherit
     # the one the job before it chose
-    tr_mod.configure(translate_model, translate_context, translate_server,
-                     translate_glossary)
-    served = tr_mod.is_served()
+    tr_mod.configure(translate_context, backend_url, translate_glossary)
 
     out_dir = Path(out_dir or source.parent).resolve()
     formats = formats or ["srt"]
@@ -93,11 +91,8 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
     segments = tr.segments
 
     def translate(detected: str, target: str) -> list:
-        # the in-process translator needs the GPU for itself (a 4B chat model and a
-        # 2B transcriber do not fit a 12GB card together); a served one does not
-        # touch it, so the transcriber stays loaded
-        if not served:
-            release_stt()
+        # the translator is another process: its weights never share this process'
+        # GPU, so the transcriber stays loaded for the cues it still has to answer
         stage(f"translating {detected} -> {target} with {tr_mod.model_id()}")
         return tr_mod.translate(segments, detected, target)
 

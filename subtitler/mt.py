@@ -101,7 +101,7 @@ def download(name: str, dest: Path | None = None) -> list[str]:
     ]
 
 
-def serve(name: str, port: int = 8083, threads: int = 0, gpu: bool = False) -> list[str]:
+def serve(name: str, port: int = 9931, threads: int = 0, gpu: bool = False) -> list[str]:
     """The llama-server command for one model.
 
     `-ngl 0` keeps every layer on the CPU: this box has no GPU visible to the

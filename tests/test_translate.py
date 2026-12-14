@@ -13,194 +13,59 @@ import json
 import re
 import sys
 import types
+from pathlib import Path
 
 import pytest
 
 from subtitler import translate
 from subtitler.config import (
-    AUDIO_LANGS, MODEL_DOWNLOAD_HINT, MT_CONTEXT_CUES, MT_SERVER_HINT, SUB_LANGS,
+    AUDIO_LANGS, MODEL_DOWNLOAD_HINT, MT_CONTEXT_CUES, BACKEND_HINT, SUB_LANGS,
 )
 from subtitler.transcribe import Segment
 
 
-class FakeIds:
-    def __init__(self, n):
-        self.n = n
-        self.shape = (1, n)
-
-    def __getitem__(self, key):
-        return list(range(self.n))[key]
 
 
-class FakeInputs(dict):
-    def __init__(self, prompt: str):
-        super().__init__(input_ids=FakeIds(len(prompt)))
-
-    def to(self, device):
-        return FakeInputs("")     # the tensor moved; nothing else travels
 
 
-class FakeTok:
-    eos_token_id = 0
-
-    def __init__(self, reply="traduction"):
-        self.reply = reply
-        self.prompts = []          # user prompt of every model call
-        self.system = []
-        self.loaded = 0
-
-    def apply_chat_template(self, messages, add_generation_prompt=True, tokenize=False):
-        assert add_generation_prompt, "the model must be prompted for an answer"
-        assert not tokenize, "translate() tokenizes itself, after the template"
-        self.system.append(messages[0]["content"])
-        self.prompts.append(messages[-1]["content"])
-        return "\x1f".join(m["content"] for m in messages)
-
-    def __call__(self, text, return_tensors="pt"):
-        return FakeInputs(text)
-
-    def decode(self, ids, skip_special_tokens=True):
-        return self.reply
 
 
-class FakeModel:
-    device = "cpu"
-
-    def __init__(self, tok):
-        self.tok = tok
-        self.generate_kwargs = []
-
-    def to(self, device):
-        self.device = device
-        return self
-
-    def eval(self):
-        return self
-
-    def generate(self, **kwargs):
-        self.generate_kwargs.append(kwargs)
-        n = kwargs["input_ids"].n
-        return [FakeIds(n + 3)]
 
 
 @pytest.fixture(autouse=True)
 def no_cached_translator():
-    """No translator (in-process or served) survives a test: switching translator
-    drops the weights, and a job that asks for nothing gets the config default."""
-    state = {k: getattr(translate, k) for k in ("_TOK", "_MODEL", "_SERVER",
-                                                "_SERVER_NAME", "_MODEL_ID", "_CONTEXT")}
+    """No translator is left over between tests: a job that asks for nothing gets the
+    config default, and pointing at another server does not keep the old one's name."""
+    state = {k: getattr(translate, k) for k in ("_BACKEND", "_BACKEND_NAME",
+                                                "_CONTEXT", "_GLOSSARY")}
     yield
     for k, v in state.items():
         setattr(translate, k, v)
-    translate._TOK = translate._MODEL = None
 
 
-def _stub(monkeypatch, tok=None, model=None, on_model=None):
-    """Replace the transformers/torch imports inside translate._load()."""
-    tok = tok or FakeTok()
-    model = model or FakeModel(tok)
-
-    def load_tokenizer(name, **kw):
-        tok.loaded += 1
-        return tok
-
-    def load_model(name, **kw):
-        return on_model(name, kw) if on_model else model
-
-    monkeypatch.setitem(sys.modules, "transformers", types.SimpleNamespace(
-        AutoTokenizer=types.SimpleNamespace(from_pretrained=load_tokenizer),
-        AutoModelForCausalLM=types.SimpleNamespace(from_pretrained=load_model),
-    ))
-
-    class _NoGrad:
-        def __enter__(self): return self
-        def __exit__(self, *exc): return False
-
-    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(
-        cuda=types.SimpleNamespace(is_available=lambda: False, empty_cache=lambda: None),
-        bfloat16="bfloat16", float32="float32",
-        no_grad=lambda: _NoGrad(),
-    ))
-    return tok, model
 
 
 def _segs(n):
     return [Segment(float(i), float(i) + 0.9, f"line {i}") for i in range(n)]
 
 
-def test_timings_stay_on_their_own_cue(monkeypatch):
-    _stub(monkeypatch)
-    segs = _segs(3)
-    out = translate.translate(segs, "en", "fr")
-
-    assert len(out) == 3
-    assert [(s.start, s.end) for s in out] == [(0.0, 0.9), (1.0, 1.9), (2.0, 2.9)]
-    assert [s.text for s in out] == ["traduction"] * 3
 
 
-def test_one_call_per_cue_in_order(monkeypatch):
-    tok, _ = _stub(monkeypatch)
-    translate.translate(_segs(4), "en", "fr")
-
-    assert len(tok.prompts) == 4
-    assert [p.splitlines()[-1] for p in tok.prompts] == [f"line {i}" for i in range(4)]
 
 
-def test_context_comes_from_both_sides(monkeypatch):
-    tok, _ = _stub(monkeypatch)
-    segs = _segs(2 * MT_CONTEXT_CUES + 5)
-    mid = MT_CONTEXT_CUES + 1
-    translate.translate(segs, "en", "fr")
-
-    prompt = tok.prompts[mid]
-    for j in range(mid - MT_CONTEXT_CUES, mid + MT_CONTEXT_CUES + 1):
-        assert f"line {j}" in prompt
-    outside = [f"line {j}" for j in range(len(segs))
-               if abs(j - mid) > MT_CONTEXT_CUES]
-    assert all(o not in prompt for o in outside), "window must not swallow the file"
 
 
-def test_languages_are_named_in_the_prompt(monkeypatch):
-    tok, _ = _stub(monkeypatch)
-    translate.translate([Segment(0, 1, "hello")], "zh", "fr")
-
-    assert "French" in tok.prompts[0]
-    assert "Chinese" in tok.prompts[0]
 
 
-def test_decoding_is_greedy_and_uses_the_chat_template(monkeypatch):
-    tok, model = _stub(monkeypatch)
-    translate.translate([Segment(0, 1, "hello")], "en", "fr")
-
-    kwargs = model.generate_kwargs[0]
-    assert kwargs["do_sample"] is False
-    assert kwargs["max_new_tokens"] == translate.MAX_NEW_TOKENS
-    assert "subtitles" in tok.system[0].lower()
 
 
-def test_empty_reply_fails_the_job_instead_of_losing_the_cue(monkeypatch):
-    tok = FakeTok(reply="   ")
-    _stub(monkeypatch, tok=tok)
-    with pytest.raises(RuntimeError, match="cue 1"):
-        translate.translate(_segs(2), "en", "fr")
 
 
-def test_blank_cue_is_handed_through_untouched(monkeypatch):
-    tok, model = _stub(monkeypatch)
-    out = translate.translate([Segment(0, 1, "  ")], "en", "fr")
-
-    assert out[0].text == "  "
-    assert tok.prompts == [] and model.generate_kwargs == []
 
 
-def test_same_language_never_loads_a_model(monkeypatch):
-    _stub(monkeypatch)
-    segs = _segs(2)
-    assert translate.translate(segs, "fr", "fr") == segs
 
 
 def test_unsupported_subtitle_language(monkeypatch):
-    _stub(monkeypatch)
     with pytest.raises(ValueError, match="unsupported subtitle language"):
         translate.translate(_segs(1), "en", "de")
 
@@ -213,48 +78,12 @@ def test_prompt_languages_cover_everything_the_ui_offers():
     assert not missing, f"{missing} would be translated with a guessed language name"
 
 
-def test_load_failure_names_the_model_and_the_fix(monkeypatch):
-    def boom(name, kw):
-        raise OSError("no network")
-
-    _stub(monkeypatch, on_model=boom)
-    with pytest.raises(RuntimeError) as exc:
-        translate.translate(_segs(1), "en", "fr")
-    assert MODEL_DOWNLOAD_HINT in str(exc.value)
 
 
-def test_model_is_loaded_once_for_the_whole_file(monkeypatch):
-    tok, _ = _stub(monkeypatch)
-    translate.translate(_segs(3), "en", "fr")
-    assert tok.loaded == 1
 
 
-def test_release_forgets_the_model_so_the_stages_take_turns(monkeypatch):
-    tok, _ = _stub(monkeypatch)
-    translate.translate(_segs(1), "en", "fr")
-    translate.release()
-    assert translate._MODEL is None
-    translate.translate(_segs(1), "en", "fr")
-    assert tok.loaded == 2
 
 
-def test_configure_switches_model_and_context_without_reusing_weights(monkeypatch):
-    tok, _ = _stub(monkeypatch)
-    segs = _segs(2 * MT_CONTEXT_CUES + 3)
-
-    translate.configure("Qwen/Qwen3-1.7B", 1)
-    translate.translate(segs, "en", "fr")
-    assert tok.loaded == 1
-    narrow = tok.prompts[MT_CONTEXT_CUES + 1]
-    assert "line 1" not in narrow              # context narrowed to one cue
-    assert "line 2" in narrow
-
-    # the next job does not ask: it gets the config default, not the leftover
-    translate.configure(None, None)
-    translate.translate(segs, "en", "fr")
-    assert tok.loaded == 2
-    wide = tok.prompts[-len(segs) + MT_CONTEXT_CUES + 1]
-    assert "line 1" in wide and "line 5" in wide
 
 
 # --- a translator served by another process (llama.cpp / vLLM / SGLang) -------
@@ -313,36 +142,36 @@ def _json(payload):
 def _serve(monkeypatch, url="http://llama:8080", reply="Bonjour tout le monde"):
     http = ServedHttp(reply)
     monkeypatch.setattr(translate, "_urlopen", http.urlopen)
-    translate.configure(server=url)
+    translate.configure(backend=url)
     return http
 
 
 def test_served_prompt_is_hymt3s_own_instruction(monkeypatch):
     segs = [Segment(0, 1, "hello"), Segment(1, 2, "bonjour le monde")]
-    served_prompt = translate.served_prompt(segs, 1, "en", "fr")
+    prompt = translate.prompt(segs, 1, "en", "fr")
 
-    assert "Please translate the following text into `French`" in served_prompt
-    assert served_prompt.splitlines()[-1] == "bonjour le monde"
-    assert "background information" in served_prompt
+    assert "Please translate the following text into `French`" in prompt
+    assert prompt.splitlines()[-1] == "bonjour le monde"
+    assert "background information" in prompt
 
 
 def test_served_prompt_never_wraps_the_cue_in_delimiters(monkeypatch):
     """Hy-MT3's card says "retain the delimiters", and it obeys: quote the cue and
     the quotes turn up in the subtitle. The cue is the last line, bare."""
     segs = [Segment(0, 1, "hello"), Segment(1, 2, "bonjour"), Segment(2, 3, "monde")]
-    served_prompt = translate.served_prompt(segs, 1, "en", "fr")
+    prompt = translate.prompt(segs, 1, "en", "fr")
 
-    assert served_prompt.splitlines()[-1] == "bonjour"
-    assert not re.search(r"[\u201c\"']\s*bonjour", served_prompt)
-    assert "*[Source Text]*" not in served_prompt
+    assert prompt.splitlines()[-1] == "bonjour"
+    assert not re.search(r"[\u201c\"']\s*bonjour", prompt)
+    assert "*[Source Text]*" not in prompt
 
 
 def test_served_prompt_carries_the_neighbouring_cues(monkeypatch):
     segs = _segs(2 * MT_CONTEXT_CUES + 5)
     mid = MT_CONTEXT_CUES + 1
-    served_prompt = translate.served_prompt(segs, mid, "en", "fr")
+    prompt = translate.prompt(segs, mid, "en", "fr")
 
-    background = served_prompt.splitlines()[0]
+    background = prompt.splitlines()[0]
     assert background.startswith("Background information: ")
     for j in range(mid - MT_CONTEXT_CUES, mid + MT_CONTEXT_CUES + 1):
         if j != mid:
@@ -354,18 +183,18 @@ def test_served_prompt_carries_the_neighbouring_cues(monkeypatch):
 def test_served_prompt_never_asks_for_the_source_language(monkeypatch):
     """Hy-MT3 reads the source language out of the text; naming it made the small
     sizes echo the prompt back, so the audio language is left out."""
-    served_prompt = translate.served_prompt([Segment(0, 1, "hello")], 0, "zh", "fr")
+    prompt = translate.prompt([Segment(0, 1, "hello")], 0, "zh", "fr")
 
-    assert "Chinese" not in served_prompt
-    assert "French" in served_prompt
+    assert "Chinese" not in prompt
+    assert "French" in prompt
 
 
 def test_a_cue_with_no_neighbours_still_gets_an_instruction(monkeypatch):
-    served_prompt = translate.served_prompt([Segment(0, 1, "hello")], 0, "en", "zh")
+    prompt = translate.prompt([Segment(0, 1, "hello")], 0, "en", "zh")
 
-    assert "Background" not in served_prompt
-    assert served_prompt.splitlines()[-1] == "hello"
-    assert "Chinese" in served_prompt
+    assert "Background" not in prompt
+    assert prompt.splitlines()[-1] == "hello"
+    assert "Chinese" in prompt
 
 
 def test_served_one_request_per_cue_in_order(monkeypatch):
@@ -421,7 +250,7 @@ def test_a_leaked_cue_is_asked_again_without_context(monkeypatch):
         return next(replies)
 
     monkeypatch.setattr(translate, "_chat", chatty)
-    translate.configure(server="http://llama:8080")
+    translate.configure(backend="http://llama:8080")
     out = translate.translate([Segment(0, 1, "老板就是我")], "zh", "fr")
 
     assert out[0].text == "Le patron, c'est moi."
@@ -435,7 +264,7 @@ def test_a_leaked_cue_keeps_the_shorter_answer(monkeypatch):
     cue, and neither is an empty subtitle."""
     replies = iter(["".join(["x" * 300]), "y" * 50])
     monkeypatch.setattr(translate, "_chat", lambda p, lang=None: next(replies))
-    translate.configure(server="http://llama:8080")
+    translate.configure(backend="http://llama:8080")
     out = translate.translate([Segment(0, 1, "你好")], "zh", "fr")
 
     assert out[0].text == "y" * 50
@@ -444,7 +273,7 @@ def test_a_leaked_cue_keeps_the_shorter_answer(monkeypatch):
 def test_a_clean_cue_is_not_asked_twice(monkeypatch):
     calls = []
     monkeypatch.setattr(translate, "_chat", lambda p, lang=None: (calls.append(p), "Bonjour")[1])
-    translate.configure(server="http://llama:8080")
+    translate.configure(backend="http://llama:8080")
     translate.translate([Segment(0, 1, "你好")], "zh", "fr")
 
     assert len(calls) == 1
@@ -477,18 +306,18 @@ def test_served_down_says_how_to_turn_it_off(monkeypatch):
         raise urllib.error.URLError("connection refused")
 
     monkeypatch.setattr(translate, "_urlopen", refuse)
-    translate.configure(server="http://llama:8080")
+    translate.configure(backend="http://llama:8080")
     with pytest.raises(RuntimeError) as exc:
         translate.translate([Segment(0, 1, "hello")], "en", "fr")
 
     assert "http://llama:8080" in str(exc.value)
-    assert MT_SERVER_HINT in str(exc.value)
+    assert BACKEND_HINT in str(exc.value)
 
 
 def test_served_health_says_whether_the_translator_is_up(monkeypatch):
     _serve(monkeypatch)
     assert translate.ready() is True
-    assert translate.is_served() is True
+    assert translate.backend() == "http://llama:8080"
 
     import urllib.error
 
@@ -499,19 +328,6 @@ def test_served_health_says_whether_the_translator_is_up(monkeypatch):
     assert translate.ready() is False
 
 
-def test_switching_to_a_server_forgets_the_in_process_weights(monkeypatch):
-    tok, _ = _stub(monkeypatch)
-    translate.translate([Segment(0, 1, "hello")], "en", "fr")
-    assert tok.loaded == 1
-
-    _serve(monkeypatch)
-    assert translate._MODEL is None
-    translate.translate([Segment(0, 1, "hello")], "en", "fr")
-    assert tok.loaded == 1, "the chat model must not be loaded for a served run"
-
-    translate.configure(server="")        # back to the in-process default
-    translate.translate([Segment(0, 1, "hello")], "en", "fr")
-    assert tok.loaded == 2, "the in-process translator loads again"
 
 
 # --- Hy-MT3's "Terminology" instruction: names the smaller sizes hear as syllables
@@ -528,7 +344,7 @@ def _gloss(tmp_path, text=GLOSS):
 
 
 def test_terms_come_from_a_file_one_term_per_line(tmp_path, monkeypatch):
-    translate.configure(server="http://llama:8080", glossary=_gloss(tmp_path))
+    translate.configure(backend="http://llama:8080", glossary=_gloss(tmp_path))
 
     assert translate._terms("英伟达的股票") == ["英伟达 translates to Nvidia"]
     assert translate._terms("nothing to see") == []
@@ -536,17 +352,17 @@ def test_terms_come_from_a_file_one_term_per_line(tmp_path, monkeypatch):
 
 def test_an_absent_glossary_says_so(tmp_path, monkeypatch):
     with pytest.raises(FileNotFoundError, match="terms.tsv"):
-        translate.configure(server="http://llama:8080",
+        translate.configure(backend="http://llama:8080",
                             glossary=str(tmp_path / "terms.tsv"))
 
 
 def test_the_glossary_hands_the_cue_to_the_instruction_it_self_wrote(tmp_path, monkeypatch):
     """The card's own wording, not a paraphrase: `{term} translates to {translation}`
     lines above the usual instruction."""
-    translate.configure(server="http://llama:8080", glossary=_gloss(tmp_path))
+    translate.configure(backend="http://llama:8080", glossary=_gloss(tmp_path))
     segs = [Segment(0, 1, "老板就是我"), Segment(1, 2, "英伟达的股票"),
             Segment(2, 3, "今天很好")]
-    prompt = translate.served_prompt(segs, 1, "zh", "fr")
+    prompt = translate.prompt(segs, 1, "zh", "fr")
 
     assert "英伟达 translates to Nvidia" in prompt
     assert "老板 translates to le patron" not in prompt
@@ -565,7 +381,7 @@ def test_the_glossary_survives_the_retry_for_a_leaked_cue(tmp_path, monkeypatch)
         return "Traduction en français :" if len(calls) == 1 else "Jian-Rou."
 
     monkeypatch.setattr(translate, "_chat", chatty)
-    translate.configure(server="http://llama:8080", glossary=_gloss(tmp_path))
+    translate.configure(backend="http://llama:8080", glossary=_gloss(tmp_path))
     out = translate.translate([Segment(0, 1, "简硬会用吗")], "zh", "fr")
 
     assert out[0].text == "Jian-Rou."
@@ -574,19 +390,13 @@ def test_the_glossary_survives_the_retry_for_a_leaked_cue(tmp_path, monkeypatch)
     assert "简硬 translates to Jian-Rou" in calls[1]
 
 
-def test_the_in_process_prompt_gets_the_terms_too(tmp_path, monkeypatch):
-    tok, _ = _stub(monkeypatch)
-    translate.configure(glossary=_gloss(tmp_path))
-    prompt = translate.prompt([Segment(0, 1, "英伟达的股票")], 0, "zh", "fr")
-
-    assert "英伟达 translates to Nvidia" in prompt
 
 
 def test_no_glossary_means_no_reference_block(tmp_path, monkeypatch):
-    translate.configure(server="http://llama:8080")
+    translate.configure(backend="http://llama:8080")
 
     assert translate._terms("英伟达的股票") == []
-    prompt = translate.served_prompt([Segment(0, 1, "英伟达")], 0, "zh", "fr")
+    prompt = translate.prompt([Segment(0, 1, "英伟达")], 0, "zh", "fr")
     assert "Reference the following translations" not in prompt
 
 
@@ -629,3 +439,48 @@ def test_the_proxy_env_never_reaches_the_translator_call(tmp_path):
     finally:
         srv.shutdown()
     assert out.stdout.strip() == "salut", out.stderr[-400:]
+
+
+def test_the_translator_is_never_loaded_into_this_process(tmp_path):
+    """The whole point of BACKEND_URL: the weights are llama.cpp's, so this process
+    imports no torch for a translated run — the STT weights keep their GPU to themselves."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import json
+    import os
+    import subprocess
+    import sys
+    import threading
+
+    class Translator(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = {"choices": [{"message": {"content": "bonjour"}}]}
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"data": [{"id": "Hy-MT3-30B-A3B"}]}')
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), Translator)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    root = Path(__file__).resolve().parents[1]
+    code = (
+        "import sys; import subtitler.translate as t\n"
+        f"t.configure(backend='http://127.0.0.1:{port}')\n"
+        "from subtitler.transcribe import Segment\n"
+        "out = t.translate([Segment(0, 1, 'hello')], 'en', 'fr')\n"
+        "print(out[0].text, 'torch' in sys.modules, 'transformers' in sys.modules)"
+    )
+    try:
+        out = subprocess.run([sys.executable, "-c", code], cwd=root,
+                             env={**os.environ, "PYTHONPATH": str(root)},
+                             capture_output=True, text=True, timeout=60)
+    finally:
+        srv.shutdown()
+    assert out.stdout.strip() == "bonjour False False", out.stderr[-400:]

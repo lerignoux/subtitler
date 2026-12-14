@@ -34,14 +34,11 @@ torchaudio==2.11.0
 soundfile>=0.12
 soxr>=0.5
 
-# --- the translator, and the STT engine --------------------------------------------
+# --- the STT engine ---------------------------------------------------------------
 # 5.27 is the release that added the cohere_asr_v2 model type; below it the STT engine
-# is listed and cannot run. translate.py works on 4.57 up, hence no upper pin beyond
-# the major.
+# is listed and cannot run. The translator is not here: it answers over HTTP, and
+# llama.cpp loads its weights (see subtitler/mt.py).
 transformers>=5.27,<6
-# apply_chat_template renders the model's chat template; transformers does not
-# declare it and fails with "apply_chat_template requires jinja2".
-jinja2>=3.1
 
 # --- the weights, and the cache that knows what is on disk ------------------------
 # `subtitler mt get` runs the `hf` download tool, and `info` asks the cache which

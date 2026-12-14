@@ -8,7 +8,7 @@ then do the video work **in the browser** with FFmpeg.wasm.
 │ Browser                  │ ──────▶ │ FastAPI + transformers  │
 │  FFmpeg.wasm             │ ◀────── │  STT (Cohere, on GPU)   │
 │   · extract audio        │   srt   │  → SRT / VTT / JSON     │
-│   · add subtitle track   │         │  → translation (Qwen3)  │
+│   · add subtitle track   │         │  → translation (Hy-MT3)  │
 │   · burn into video      │         └────────────────────────┘
 └──────────────────────────┘
    only a 16 kHz mono opus track is uploaded (~360 KB/min)
@@ -38,20 +38,16 @@ Languages: audio `auto / fr / zh / en / ja / es`, subtitles in `fr / zh / en`.
 Every target that is not the Audio language goes through a Translator: the
 transcriber writes down what it heard, in the language of the audio, and nothing else.
 
-Two of them, and one flag picks between them:
+There is one translator, and it answers over HTTP: llama.cpp, at `BACKEND_URL`
+(default `http://llama:9931`, the service `docker-compose.yml` starts). Nothing is
+loaded into the app container, so the model can be as big as its own process needs
+— which is how `tencent/Hy-MT3-30B-A3B`, a model built for translation, 102
+languages, 3B active parameters, translates here. See *Serving the translator* below.
 
-* **in-process** — `Qwen/Qwen3-4B-Instruct` (~8 GB of bf16 weights) loaded into the
-  container. Nothing else to run, but the STT weights are freed before it loads:
-  transcription and translation take turns on the GPU. `--mt-model`/`SUBTITLER_MT_MODEL`
-  changes which model, `--mt-context`/`SUBTITLER_MT_CONTEXT` how many neighbouring
-  cues it sees.
-* **served** — `--mt-server URL` / `SUBTITLER_MT_SERVER` for any OpenAI-compatible
-  endpoint (llama.cpp's `llama-server`, vLLM, SGLang). This is how
-  `tencent/Hy-MT3-30B-A3B` translates here: a model built for translation, 102
-  languages, too big for the GPU the transcriber is on. See Serving the translator below.
-
-Whichever one ran is what `GET /api/health` and `python -m subtitler.cli info`
-report, because "the translation did not change" usually means old code is running.
+`--mt-context` / `SUBTITLER_MT_CONTEXT` says how many neighbouring cues each cue is
+given; `subtitler info` and `GET /api/health` report which translator answered and
+whether it was reachable, because "the translation did not change" usually means old
+code is running.
 
 Both are fed Hy-MT3's own task instructions, and `--mt-glossary FILE` /
 `SUBTITLER_MT_GLOSSARY` feeds its **Terminology** one: a file of
@@ -98,27 +94,25 @@ means you are debugging an image you already fixed.
 
 ## Serving the translator (Hy-MT3)
 
-`docker-compose.yml` starts both services: the app, and `llama` (llama.cpp
-serving the translator), so the app container never sees its weights. `.env` says
-which backend to use:
+`docker-compose.yml` starts both services: the app, and `llama` (llama.cpp loading
+the GGUF), which the app calls at `http://llama:9931`. The app container never sees
+the weights.
 
 ```bash
-cp .env.tpl .env            # MT_BACKEND, LLAMA_MODEL and the two model dirs
+cp .env.tpl .env            # LLAMA_MODEL and the model dirs; BACKEND_URL is optional
 subtitler mt get 30b        # hf download, but the name is the model
 docker compose up -d
-docker compose exec subtitler python -m subtitler.cli info   # translator: Hy-MT3-30B-A3B-Q4_K_M.gguf (served and reachable)
+docker compose exec subtitler python -m subtitler.cli info   # translator: Hy-MT3-30B-A3B-Q4_K_M.gguf reachable at http://llama:9931
 ```
 
-`MT_BACKEND=qwen` in `.env` translates with the model in the image instead: the backend
-name is also the `llama` service's profile, so no translator container starts. It is
-the one word that decides both halves; the `.env` file selects no compose files or
-profiles of its own.
+`LLAMA_MODEL` in `.env` says which GGUF that container loads, and `BACKEND_URL` only
+matters for a llama.cpp somewhere else: another machine, another port.
 
-On the host, one command for the server and one flag for the run:
+On the host, one command for the server and one run that reaches it:
 
 ```bash
-subtitler mt serve 30b --port 8080
-subtitler interview.opus -s fr --mt-server http://127.0.0.1:8080
+subtitler mt serve 30b
+subtitler interview.opus -s fr                      # BACKEND_URL=http://127.0.0.1:9931
 ```
 
 `subtitler mt list` prints the names, sizes and which are on disk; `subtitler mt serve NAME --print` prints the `llama-server` command it would run (`-ngl 0` keeps every layer on the CPU, `--jinja` renders Hy-MT3's chat template, `-c 8192` is what the model card states) instead of running it, and `--gpu` offloads them instead.
@@ -127,7 +121,7 @@ And when the interview is full of names, tell the translator what they become:
 
 ```bash
 printf '英伟达\tNvidia\n简硬\tJian-Rou\n' > terms.tsv
-subtitler interview.opus -s fr --mt-server http://127.0.0.1:8080 --mt-glossary terms.tsv
+subtitler interview.opus -s fr --mt-glossary terms.tsv
 ```
 
 Sizes, and what they cost (30B-A3B has ~3B active parameters, so CPU-only is
@@ -153,7 +147,6 @@ host needs the same paths exported, since it does not read `.env`.
 | Hy-MT3 GGUFs | `~/models/subtitler/hy-mt3/`, or `SUBTITLER_MT_MODELS_DIR` in `.env` | `subtitler mt get 30b` |
 | the `llama-server` binary | not downloaded: the `llama` service pulls `ghcr.io/ggml-org/llama.cpp:server-b13016`; to build llama.cpp yourself, set `SUBTITLER_LLAMA_SERVER` to it and run `subtitler mt serve` | see `docker-compose.yml` |
 | the STT weights | `$HF_HOME`, mounted in the container from `SUBTITLER_HF_MODELS_DIR` | downloaded on first run, or `hf download CohereLabs/cohere-transcribe-2.0` |
-| the in-process Qwen | same `$HF_HOME` | `hf download Qwen/Qwen3-4B-Instruct-2507` |
 
 ### Speech to text
 
@@ -274,7 +267,7 @@ Or skip the download altogether by fetching on the host into the mounted dir:
 
 ```bash
 HF_HOME=~/models/subtitler/hf hf download CohereLabs/cohere-transcribe-2.0-nano
-HF_HOME=~/models/subtitler/hf hf download Qwen/Qwen3-4B-Instruct-2507                  # fr/zh output
+subtitler mt get 30b                            # the translator's GGUF, fr/zh output
 ```
 
 (`huggingface-cli download` on older huggingface_hub). A failed load now names
@@ -322,7 +315,8 @@ subtitler info                                  # device, models, languages
 subtitler video.mp4 -s en -f srt,vtt            # subtitles next to the file
 subtitler video.mkv --mux                       # subtitles + muxed copy, all local
 subtitler video.mkv --burn -s zh                # burn server-side (needs CJK font)
-subtitler interview.opus -s fr --mt-server http://127.0.0.1:8080   # Hy-MT3 over llama.cpp
+subtitler interview.opus -s fr                  # Hy-MT3 over the BACKEND_URL translator
+subtitler interview.opus -s fr --backend-url http://127.0.0.1:9931   # a translator elsewhere
 subtitler *.mkv -m cohere-transcribe-2.0-nano --json
 ```
 
@@ -387,8 +381,8 @@ curl -s $BASE/api/jobs                         # lost the id? newest jobs first
 ```
 
 Form fields: `file` or `path` (exactly one), `model`, `language`, `sub_lang`,
-`formats`, and the translator's own: `mt_server`, `mt_model`, `mt_context`,
-`mt_glossary` (a server-side path, like `path`). A `path` outside the jobs dir
+`formats`, and the translator's own: `backend_url` (a translator somewhere other
+than `BACKEND_URL`), `mt_context`, `mt_glossary` (a server-side path, like `path`). A `path` outside the jobs dir
 or the `SUBTITLER_INPUT_DIRS` mounts is refused, and so is a glossary: that is
 the only thing standing between an HTTP client and your filesystem.
 
@@ -441,10 +435,10 @@ re-encodes the video with no text at all.
 | `Could not load this library: .../torchaudio/lib/libtorchaudio.so` | torch and torchaudio are not the same build. `subtitler info` prints an `stt deps:` line naming it. Rebuild: the Dockerfile installs the pair from one index (`TORCH_INDEX`) |
 | `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but torch's CUDA libraries are not where the loader looks: `LD_LIBRARY_PATH` points at the venv's `nvidia/cublas/lib`. Rebuild with `--no-cache`, or mount the host libs; `subtitler info` prints why cuda is off |
 | a job dies at the translation step with `-> 503:` and no body | the container's HTTP_PROXY was aimed at the translator: `NO_PROXY` must list `localhost,127.0.0.1,llama`. The code ignores the proxy for that call anyway, so this is an image from before the fix — rebuild it |
-| `could not load Qwen/Qwen3-4B-Instruct-2507` or a job stuck at 0% "downloading … weights" | the container has no direct internet: runtime proxy in `docker-compose.override.yml` (see Network and model weights) or pre-download into `~/models/subtitler/hf` |
+| a job stuck at 0% "downloading … weights" | the container has no direct internet: runtime proxy in `docker-compose.override.yml` (see Network and model weights) or pre-download into `~/models/subtitler/hf` |
 | `The task translation has been removed from transformers` | an old image built against `transformers>=4.44`. Rebuild (`docker compose build --no-cache`): the translator is a chat model driven by `subtitler/translate.py`, no `translation` pipeline involved |
 | `No solution found when resolving dependencies` / `only transformers<=5.13.0 is available`, or uv source-building numpy until meson blames `Python.h` | a `UV_EXCLUDE_NEWER` in the build args older than the pins: transformers 5.27 and the torch/torchaudio 2.11.0 pair were uploaded after that date, so uv filters them out. Remove the arg (per package: `UV_EXCLUDE_NEWER_PACKAGE`); the image installs wheels only (`--no-build`) |
-| a fr/zh job dies on `http://llama:8080 -> ...` | the llama.cpp container is not up, or still loading its 19.5 GB (`docker compose logs llama` waits for "listening on"); `subtitler info` shows which endpoint the app container is actually asking |
+| a fr/zh job dies on `http://llama:9931 -> ...` | the llama.cpp container is not up, or still loading its 19.5 GB (`docker compose logs llama` waits for "listening on"); `subtitler info` prints the address the app container is actually asking, and whether it answers |
 | the translated text contains `Traduction en français :` or `**` | an old image without the leak guard, or a translator too small for the prompt shape. The cue is retried with no background information since this branch; check `translator=` in `/api/health` |
 | `-m cohere-*` dies on `cohere_asr_v2` (`KeyError`, or `unsupported model type`) | the installed transformers is older than 5.27, the release that added the model type: `subtitler info` prints the version, and `docker compose build --no-cache subtitler` installs the pinned one |
 | `ImportError: align_word_timestamps requires the torchaudio library` | torchaudio is missing, or torch and torchaudio are not the same build (its ops are compiled against one torch, and loaded from one index). Same fix as the row above |

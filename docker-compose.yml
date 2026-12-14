@@ -1,9 +1,9 @@
-# Two services: the app, and llama.cpp serving the translator. MT_BACKEND in .env picks
-# which translator the app talks to, and that word alone starts this container or not.
+# Two services: the app, and the translator it calls over HTTP. Nothing chooses
+# between them: llama.cpp answers on BACKEND_URL (default http://llama:9931).
 #
 #   docker compose up -d
 #   docker compose logs -f llama      # first start: 19.5 GB, wait for "listening on"
-#   docker compose exec subtitler subtitler info     # must say "served and reachable"
+#   docker compose exec subtitler subtitler info    # translator: reachable at http://llama:9931
 #
 # Containers left behind by a failed attempt: docker compose down --remove-orphans
 services:
@@ -15,16 +15,15 @@ services:
     ports:
       - "8765:80"
     environment:
-      # llama = the service below; qwen = the model installed in this image, no
-      # translator container. An address in SUBTITLER_MT_SERVER wins over both.
-      - SUBTITLER_MT_BACKEND=${MT_BACKEND:-llama}
-      - SUBTITLER_MT_SERVER=${SUBTITLER_MT_SERVER:-}
+      # where the translator answers; empty keeps the default, http://llama:9931, for a
+      # llama.cpp on another machine or port
+      - BACKEND_URL=${BACKEND_URL:-}
       # what a `path=` in POST /api/transcribe may read; ./jobs is always allowed
       - SUBTITLER_INPUT_DIRS=/root/downloads
     volumes:
       - ${SUBTITLER_HF_MODELS_DIR:-~/models/subtitler}/hf:/app/models
-      # The GGUFs the translator serves, where mt.py looks by default: the package dir
-      # inside the image. Not env-named on purpose — the app's own environment is
+      # The GGUFs the translator loads, where `subtitler mt get` puts them: the package
+      # dir inside the image. Not env-named on purpose — the app's own environment is
       # interpolated into its volumes, so an env-named volume would remount this one.
       - ${SUBTITLER_MT_MODELS_DIR:-~/models/subtitler/hy-mt3}:/app/subtitler/models/hy-mt3:ro
       - ./jobs:/app/jobs
@@ -34,14 +33,12 @@ services:
     restart: unless-stopped
 
   llama:
-    # the profile is MT_BACKEND, so one word in .env starts this service or not
-    profiles: ["${MT_BACKEND:-llama}"]
-    # `:server`'s entrypoint is llama-server, so the command starts at the flags;
-    # it needs a build that knows hy_v3 (release 2025-11 or later)
     image: ghcr.io/ggml-org/llama.cpp:server
+    # `:server`'s entrypoint is llama-server, so the command starts at the flags; it
+    # needs a build that knows hy_v3 (release 2025-11 or later)
     command:
       - -m
-      # LLAMA_MODEL in .env picks the GGUF; `subtitler mt list` names them, and the same
+      # which GGUF the container loads: `subtitler mt list` names them, and the same
       # names work in `subtitler mt get 30b`
       - /models/${LLAMA_MODEL:-Hy-MT3-30B-A3B-Q4_K_M.gguf}
       - --jinja        # the chat template comes from the model, do not replace it
@@ -54,9 +51,9 @@ services:
       - --host
       - 0.0.0.0
       - --port
-      - "8080"
+      - "9931"         # llama.cpp's own default, which is BACKEND_URL's default too
     ports:
-      - "8766:8080"
+      - "8766:9931"    # the host port the command center probes readiness on
     volumes:
       - ${SUBTITLER_MT_MODELS_DIR:-~/models/subtitler/hy-mt3}:/models:ro
     shm_size: 8gb

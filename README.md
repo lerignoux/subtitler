@@ -394,9 +394,9 @@ either of those answers in its message.
 
 ```bash
 pip install -e ".[test]"     # what the suite imports (DEBUG=1 puts the same in the image)
-cd app && npm ci             # eslint, for the browser app: its own package.json is there
-cd app && npm run lint       # the app/ modules: no build step, so the linter is the check
-cd app && npm run test:js    # node --test, the modules app.js imports
+npm ci                       # eslint, for the browser app
+npm run lint                 # the app/ modules: no build step, so the linter is the check
+npm run test:js              # node --test, the modules app.js imports
 ./tests/run.sh               # pytest + node --test (unit + ffmpeg.wasm integration)
 ./tests/smoke.sh             # docker build + endpoint checks
 SMOKE_TRANSCRIBE=1 ./tests/smoke.sh   # + a real transcription end to end

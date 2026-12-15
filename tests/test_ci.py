@@ -22,22 +22,18 @@ def test_the_linter_is_what_a_push_is_measured_by():
     same command the README tells a contributor to run before committing."""
     runs = run_of(LINT_STEPS)
     assert "npm run lint" in runs, "the workflow runs the linter, not a copy of it"
-    scripts = yaml.safe_load((ROOT / "app/package.json").read_text())["scripts"]
+    scripts = yaml.safe_load((ROOT / "package.json").read_text())["scripts"]
     assert scripts["lint"] == "eslint .", "one command, and the config is the repo's"
     assert "npm ci" in runs, "an install that respects the lockfile or nothing"
 
 
 def test_the_browser_app_is_linted_and_its_tests_run():
-    """The node tests import the modules they test, which is how a rename inside a
-    helper started failing only in the browser. Lint and node --test travel together,
-    and both live in app/, next to the code they check."""
+    """The node tests import app/ modules directly, which is how a rename inside a
+    helper started failing only in the browser. Lint and node --test travel together."""
     runs = run_of(LINT_STEPS)
     assert "npm run test:js" in runs, "the modules app.js imports are also executed"
-    web = WORKFLOWS["web"]
-    assert web["defaults"]["run"]["working-directory"] == "app", \
-        "the node tooling lives in app/, next to the code it checks"
-    config = (ROOT / "app/eslint.config.js").read_text()
-    assert "vendor/**" in config, "ffmpeg.wasm is downloaded, not ours to lint"
+    config = (ROOT / "eslint.config.js").read_text()
+    assert "app/vendor" in config, "ffmpeg.wasm is downloaded, not ours to lint"
     assert "globals" in config and "browser" in config, "the app runs in a browser"
 
 

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const CORE_DIR = fileURLToPath(new URL('../../vendor/ffmpeg/core/dist/esm/', import.meta.url));
+const CORE_DIR = fileURLToPath(new URL('../../app/vendor/ffmpeg/core/dist/esm/', import.meta.url));
 
 export function coreAvailable() {
   return fs.existsSync(path.join(CORE_DIR, 'ffmpeg-core.wasm'));

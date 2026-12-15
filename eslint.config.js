@@ -7,12 +7,13 @@ import globals from "globals";
 
 export default [
   {
-    // ffmpeg.wasm is downloaded by tools/fetch_wasm.sh, not our code
-    ignores: ["vendor/**", "node_modules/**"],
+    // not ours to lint: the downloaded ffmpeg.wasm (tools/fetch_wasm.sh) and the local
+    // virtualenv, which `eslint .` would otherwise walk into its vendored js
+    ignores: ["app/vendor/**", "node_modules/**", ".venv/**"],
   },
   js.configs.recommended,
   {
-    files: ["*.js"],
+    files: ["app/**/*.js"],
     languageOptions: {
       ecmaVersion: 2024,
       sourceType: "module",
@@ -31,7 +32,7 @@ export default [
     },
   },
   {
-    // the node tests import the modules above directly, which is why they get node
+    // the node tests import the app modules directly, which is why they get node
     // globals and not the browser's
     files: ["tests/**/*.mjs", "eslint.config.js"],
     languageOptions: {

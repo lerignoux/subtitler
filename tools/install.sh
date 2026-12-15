@@ -2,6 +2,8 @@
 # Install subtitler: ffmpeg + fonts + python venv + deps. One dependency list, and it
 # needs a GPU: the STT engine is only accurate enough in bf16 on one.
 set -euo pipefail
+# paths below are relative to the repo: run it as ./tools/install.sh from anywhere
+cd "$(dirname "$0")/.."
 
 SUDO=""
 if [[ $EUID -ne 0 ]] && command -v sudo >/dev/null; then SUDO="sudo"; fi

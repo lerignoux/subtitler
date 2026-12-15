@@ -1,22 +1,18 @@
+/**
+ * Lint the browser app: plain ES modules loaded by index.html, no bundler and no
+ * framework, so the linter is the only check they get before the browser does.
+ */
 import js from "@eslint/js";
 import globals from "globals";
 
-/**
- * One lint config for the whole repo, run by `npm run lint` and by CI.
- *
- * The browser app (app/) is plain ES modules loaded by index.html — no bundler, no
- * framework — so it gets the browser globals and nothing node. The node test files
- * (tests/) reach those same modules directly, which is why they get node globals.
- *
- * `app/vendor/` is downloaded ffmpeg.wasm (tools/fetch_wasm.sh), not our code.
- */
 export default [
   {
-    ignores: ["app/vendor/**", "node_modules/**", ".venv/**", "models/**", "jobs/**"],
+    // ffmpeg.wasm is downloaded by tools/fetch_wasm.sh, not our code
+    ignores: ["vendor/**", "node_modules/**"],
   },
   js.configs.recommended,
   {
-    files: ["app/**/*.js"],
+    files: ["*.js"],
     languageOptions: {
       ecmaVersion: 2024,
       sourceType: "module",
@@ -35,6 +31,8 @@ export default [
     },
   },
   {
+    // the node tests import the modules above directly, which is why they get node
+    // globals and not the browser's
     files: ["tests/**/*.mjs", "eslint.config.js"],
     languageOptions: {
       ecmaVersion: 2024,

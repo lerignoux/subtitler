@@ -17,17 +17,21 @@ jobs:
   web:
     name: lint and test the browser app
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: app
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: app/package-lock.json
       - run: npm ci
       # the linter: app/*.js is plain ES modules with no build step, so an unused
       # variable or a shadowed global is a bug the browser only reports at click time
       - run: npm run lint
-      # the node tests import app/ directly (tests/app/ffmpeg_ops.test.mjs)
+      # the node tests import the modules they test (app/tests/ffmpeg_ops.test.mjs)
       - run: npm run test:js
 
   python:

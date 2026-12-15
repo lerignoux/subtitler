@@ -9,7 +9,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { burnArgs, embedArgs, extractArgs } from '../../app/ffmpeg-ops.js';
+import { burnArgs, embedArgs, extractArgs } from '../../ffmpeg-ops.js';
 import { coreAvailable, loadCore } from './core.mjs';
 
 const LATIN_FONTS = [
@@ -22,7 +22,7 @@ function has(Tool) {
 }
 
 const font = LATIN_FONTS.find((p) => fs.existsSync(p));
-const missing = !coreAvailable() ? 'app/vendor missing (run tools/fetch_wasm.sh)'
+const missing = !coreAvailable() ? 'vendor/ missing (run tools/fetch_wasm.sh)'
   : !has('ffmpeg') ? 'ffmpeg not installed'
   : !font ? 'no latin font found'
   : false;

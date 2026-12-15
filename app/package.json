@@ -1,8 +1,8 @@
 {
-  "name": "subtitler",
+  "name": "subtitler-app",
   "private": true,
   "version": "0.0.0",
-  "description": "browser app served by subtitler: the JS the python image ships",
+  "description": "the browser app: what the python service serves, and the ffmpeg it runs in the browser",
   "type": "module",
   "scripts": {
     "lint": "eslint .",

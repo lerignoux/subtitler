@@ -11,4 +11,4 @@ echo "== pytest =="
 
 echo
 echo "== node --test =="
-node --test 'tests/**/*.test.mjs'
+(cd app && node --test 'tests/**/*.test.mjs')

@@ -24,9 +24,9 @@ export function subtitleCodec(container) {
 export const AUDIO_EXT = ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus', 'oga', 'mka', 'wma'];
 
 export function isAudioOnly(filename = '', mime = '') {
-  const name = String(filename);
-  const dot = name.lastIndexOf('.');
-  const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
+  const file = String(filename);
+  const dot = file.lastIndexOf('.');
+  const ext = dot >= 0 ? file.slice(dot + 1).toLowerCase() : '';
   return AUDIO_EXT.includes(ext) || String(mime).startsWith('audio/');
 }
 

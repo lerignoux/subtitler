@@ -49,8 +49,7 @@ ffmpeg_ok, ffmpeg_error = check_tools()
 async def lifespan(app: FastAPI):
     if not ffmpeg_ok:
         print(f"warning: ffmpeg toolchain unusable -> {ffmpeg_error}", flush=True)
-    # the image copies the package at build time, so this is the only way to see from
-    # `docker compose logs` which code the container really started
+    # which code the container really started: the image copies it at build time
     print(f"subtitler {app.version}: translator={translator_id()} "
           f"({'reachable' if translator_ready() else 'NOT reachable'} "
           f"at {translator_url()}) source={Path(__file__).resolve().parent}", flush=True)

@@ -1,11 +1,6 @@
-# Two services: the app, and the translator it calls over HTTP. Nothing chooses
-# between them: llama.cpp answers on BACKEND_URL (default http://llama:9931).
-#
 #   docker compose up -d
-#   docker compose logs -f llama      # first start: 19.5 GB, wait for "listening on"
-#   docker compose exec subtitler subtitler info    # translator: reachable at http://llama:9931
-#
-# Containers left behind by a failed attempt: docker compose down --remove-orphans
+#   docker compose logs -f llama      # first start loads 19.5 GB, wait for "listening on"
+#   docker compose exec subtitler subtitler info
 services:
   subtitler:
     container_name: subtitler
@@ -15,35 +10,28 @@ services:
     ports:
       - "8765:80"
     environment:
-      # where the translator answers; empty keeps the default, http://llama:9931, for a
-      # llama.cpp on another machine or port
+      # empty keeps config.py's default; only for a translator on another host/port
       - BACKEND_URL=${BACKEND_URL:-}
       # what a `path=` in POST /api/transcribe may read; ./jobs is always allowed
       - SUBTITLER_INPUT_DIRS=/root/downloads
     volumes:
       - ${SUBTITLER_HF_MODELS_DIR:-~/models/subtitler}/hf:/app/models
-      # The GGUFs the translator loads, where `subtitler mt get` puts them: the package
-      # dir inside the image. Not env-named on purpose — the app's own environment is
-      # interpolated into its volumes, so an env-named volume would remount this one.
+      # at the package dir, which is where mt.py looks: an env-named volume would be
+      # interpolated from this service's own environment and remount something else
       - ${SUBTITLER_MT_MODELS_DIR:-~/models/subtitler/hy-mt3}:/app/subtitler/models/hy-mt3:ro
       - ./jobs:/app/jobs
-      # read-write, so the CLI inside can write its .srt next to the file it read:
-      #   docker compose exec subtitler subtitler ~/downloads/input/x.mkv -s fr
+      # read-write: the CLI inside writes its .srt next to the file it read
       - ${SUBTITLER_DOWNLOADS_DIR:-~/downloads}:/root/downloads
     restart: unless-stopped
 
   llama:
-    image: ghcr.io/ggml-org/llama.cpp:server
-    # `:server`'s entrypoint is llama-server, so the command starts at the flags; it
-    # needs a build that knows hy_v3 (release 2025-11 or later)
+    image: ghcr.io/ggml-org/llama.cpp:server   # needs a build that knows hy_v3
     command:
       - -m
-      # which GGUF the container loads: `subtitler mt list` names them, and the same
-      # names work in `subtitler mt get 30b`
       - /models/${LLAMA_MODEL:-Hy-MT3-30B-A3B-Q4_K_M.gguf}
-      - --jinja        # the chat template comes from the model, do not replace it
+      - --jinja
       - -c
-      - "8192"         # one cue plus the cues around it
+      - "8192"
       - -np
       - "2"
       - -t
@@ -51,13 +39,11 @@ services:
       - --host
       - 0.0.0.0
       - --port
-      - "9931"         # llama.cpp's own default, which is BACKEND_URL's default too
+      - "9931"
     ports:
-      - "8766:9931"    # the host port the command center probes readiness on
+      - "8766:9931"
     volumes:
       - ${SUBTITLER_MT_MODELS_DIR:-~/models/subtitler/hy-mt3}:/models:ro
     shm_size: 8gb
     mem_reservation: 24g
     restart: unless-stopped
-    # no healthcheck: the image has no curl. `subtitler info` or GET /api/health says
-    # whether the translator answers.

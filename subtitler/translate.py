@@ -42,26 +42,23 @@ _CONTEXT = None                # configure()d context window, None = config defa
 _GLOSSARY = None               # configure()d term list, None = the config default
 
 MAX_NEW_TOKENS = 256          # one cue is at most ~30s of speech
-# tencent/Hy-MT3's documented instructions: the "Default Translation" one with no
-# neighbouring cues, the "Background Information" one with them.
+# Hy-MT3's own task instructions, quoted verbatim: with and without background cues
 DEFAULT_MT = ("Translate the following text into `{lang}`. Note that you should only "
               "output the translated result without any additional explanation:")
 MT_WITH_CONTEXT = ("Please translate the following text into `{lang}`, taking the provided "
                    "background information into consideration.")
-# ... and the "Terminology" one, which comes first: the same instruction with a few
-# `{term} translates to {translation}` lines above it. Hy-MT3 obeys those lines; it
-# does not obey a glossary we asked it to "keep in mind".
+# the Terminology one: Hy-MT3 obeys these lines, it does not obey a glossary it is
+# merely asked to "keep in mind"
 MT_TERMS = ("Reference the following translations:\n{terms}\n\n"
             "Translate the following text into `{lang}`. Note that you must only output "
             "the translated result without any additional explanation:")
-# A served translator that loses the plot rewrites its own prompt, answers for its
-# neighbours, or wraps the cue in markdown. All of those carry the prompt's words.
+# a translator that loses the plot answers with its own prompt: these words give it away
 LEAKY = re.compile(r"\b(background|context\w*|traduction|traduis\w*|translation|"
                    r"consigne|source text|texte source)\b", re.I)
-# ... and only at the start of the reply: "la traduction" is a French word too.
+# only at the start of the reply: "la traduction" is a French word too
 LEAD = re.compile(r"^\W{0,6}(background|context\w*|traduction|traduis\w*|translation|"
                   r"consigne|voici|here|note que)", re.I)
-# "En français :" / "Traduction en français :" — the instruction, echoed
+# "En français :" — the instruction, echoed
 ECHO_LABEL = re.compile(r"^\s*\*{0,2}[^:\n]{0,40}\*{0,2}\s*[:：]\s*")
 
 
@@ -197,12 +194,8 @@ def bare_prompt(tgt: str, cue: str = "") -> str:
     return MT_TERMS.format(terms="\n".join(terms), lang=LANG_NAMES[tgt])
 
 
-# The translator is a peer service, usually on a compose hostname (http://llama:9931),
-# and a proxy has never resolved one. urllib honours the
-# proxy environment the container sets for pypi and huggingface, and a proxy that
-# cannot reach the translator answers 503 with an empty body — so every request here
-# goes past the proxy. A BACKEND_URL on another LAN machine is still a local route, not
-# something a filtering proxy is asked to reach.
+# the translator is a compose hostname, and urllib honours the proxy the container
+# sets for pypi and huggingface: a proxy that cannot resolve it answers 503
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 

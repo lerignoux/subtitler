@@ -1,9 +1,11 @@
+import inspect
 import subprocess
 from pathlib import Path
 
 import pytest
 
 import subtitler.pipeline as pipeline
+import subtitler.transcribe as transcribe
 from subtitler.transcribe import Segment, Transcript, model_is_cached
 from subtitler.media import extract_audio, probe
 from tests.conftest import needs_ffmpeg
@@ -88,14 +90,12 @@ def test_run_same_language_skips_translation(sample_video, tmp_path, stubs):
     assert stubs["translate"] is None
 
 
-def test_the_transcriber_keeps_its_weights_whatever_the_target_is(sample_video, tmp_path, stubs, monkeypatch):
-    """Nothing frees the GPU any more: the translator is another process, so a 2B
-    transcriber and its weights stay where they are however many cues are translated."""
-    freed = []
-    monkeypatch.setattr("subtitler.transcribe.release", lambda: freed.append(True))
+def test_the_transcriber_keeps_its_weights_whatever_the_target_is(sample_video, tmp_path, stubs):
+    """Nothing frees the GPU any more: the translator is another process, so there is
+    nothing to make room for and no way to free the transcriber's weights."""
+    assert not hasattr(transcribe, "release")
+    assert "release" not in inspect.getsource(pipeline)
     pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", sub_lang="zh")
-    pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", sub_lang="fr")
-    assert freed == []
 
 
 def test_run_reports_progress(sample_video, tmp_path, stubs):

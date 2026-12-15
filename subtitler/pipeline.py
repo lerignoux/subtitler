@@ -91,8 +91,7 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
     segments = tr.segments
 
     def translate(detected: str, target: str) -> list:
-        # the translator is another process: its weights never share this process'
-        # GPU, so the transcriber stays loaded for the cues it still has to answer
+        # the translator is another process: nothing frees the transcriber
         stage(f"translating {detected} -> {target} with {tr_mod.model_id()}")
         return tr_mod.translate(segments, detected, target)
 

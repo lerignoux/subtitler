@@ -1,9 +1,7 @@
 """The Hy-MT3 translator models: which file to get, and how to serve it.
 
-The pipeline reaches the translator over HTTP (`SUBTITLER_MT_SERVER`), so choosing a
-bigger model means choosing what llama-server loads — not what this package imports.
-That is the whole reason the 30B is usable at all: its 19.5GB of weights never enter
-the process that runs Whisper.
+The pipeline reaches the translator over HTTP (`BACKEND_URL`), so a bigger model is a
+bigger GGUF, not a bigger install: its weights never enter this process.
 
 `subtitler mt list` shows what exists; `subtitler mt get 30b` downloads it;
 `subtitler mt serve 30b` starts llama-server with the flags a CPU-only box needs.
@@ -32,8 +30,7 @@ class Gguf:
         return f"https://huggingface.co/{self.repo}/resolve/main/{self.file}"
 
 
-# Quant choices worth naming. IQ2 loses words on names (Jansen -> nothing), Q4_K_M is
-# the quality/size point; 1.8B-Q4_K_M is 1.35GB and too weak for subtitles.
+# why these three and not the rest of the repo's list
 MODELS: dict[str, Gguf] = {
     "7b": Gguf(
         "7b", "tencent/Hy-MT3-7B-GGUF", "Hy-MT3-7B-Q4_K_M.gguf", 5.1, "8GB",
@@ -49,19 +46,14 @@ MODELS: dict[str, Gguf] = {
     ),
 }
 
-# Where the GGUFs live. Default is the repo's own models dir (gitignored, and the
-# path docker-compose.yml mounts into both containers, at the same place, so one
-# `subtitler mt get` on the host is also what the container sees. In the image the
-# package sits at /app/subtitler, which resolves to /app/models/hy-mt3 — where the
-# compose file bind-mounts ~/models/subtitler/hy-mt3 read-only.
+# the package dir in the image, which is where docker-compose.yml mounts the host's
+# ~/models/subtitler/hy-mt3: the same path on both sides
 MODELS_DIR = str(Path(__file__).resolve().parent.parent / "models" / "hy-mt3")
 DEFAULT_MODELS_DIR = Path(MODELS_DIR)
 
-# Where llama.cpp's llama-server lives. Built from source or from a package, the
-# binary is the same one either way.
 LLAMA_SERVER = os.environ.get("SUBTITLER_LLAMA_SERVER", "llama-server")
 
-# Hy-MT3's own card says 8192 tokens of context; the cues we send are far below that.
+# Hy-MT3's card: 8192 tokens, far above the cues we send
 CTX = int(os.environ.get("SUBTITLER_MT_CTX", 8192))
 
 

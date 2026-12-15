@@ -86,16 +86,9 @@ def test_prompt_languages_cover_everything_the_ui_offers():
 
 
 
-# --- a translator served by another process (llama.cpp / vLLM / SGLang) -------
-# tencent/Hy-MT3-30B-A3B: a model built for translation, too big for the GPU this
-# container runs Whisper on, so it answers over HTTP instead of being loaded here.
-# What these tests guard:
-#   * the prompt is Hy-MT3's own task instruction — paraphrasing it makes the
-#     smaller sizes translate the whole prompt instead of the one cue,
-#   * the neighbours reach it as "background information", still only the ones in
-#     the window,
-#   * one request per cue, and the answer mapped back onto that same cue,
-#   * a translator that is down says so, with the fix.
+# --- the translator, served by another process (llama.cpp) ---------------------
+# what these guard: the prompt is Hy-MT3's own instruction, one request per cue, the
+# answer mapped back onto that cue, and a translator that is down says so with the fix.
 
 
 class ServedHttp:
@@ -330,9 +323,7 @@ def test_served_health_says_whether_the_translator_is_up(monkeypatch):
 
 
 
-# --- Hy-MT3's "Terminology" instruction: names the smaller sizes hear as syllables
-# (英伟达 → Nvidia). The glossary is a file of `term<TAB>translation` lines, and only
-# the terms a cue contains go into its prompt.
+# --- Hy-MT3's "Terminology" instruction: the names smaller models guess at
 
 GLOSS = "英伟达\tNvidia\n简硬\tJian-Rou\n老板\tle patron\n"
 

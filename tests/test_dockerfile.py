@@ -247,7 +247,11 @@ def test_the_served_model_and_its_address_are_variables():
     file."""
     compose = (ROOT / "docker-compose.yml").read_text()
     assert "${LLAMA_MODEL:-Hy-MT3-30B-A3B-Q4_K_M.gguf}" in compose
-    assert "subtitler mt list" in compose, "the download names and the file names are the same list"
+    # the GGUF compose loads by default is one `subtitler mt get` can download: the
+    # names in mt.py are the only names that work here
+    from subtitler import mt
+    default = compose.split("LLAMA_MODEL:-")[1].split("}")[0]
+    assert default in {m.file for m in mt.MODELS.values()}, f"{default} is not a name mt.get(30b) writes"
     assert "BACKEND_URL=${BACKEND_URL:-}" in compose, \
         "empty keeps the default in config.py: one default, not two"
     assert "MT_BACKEND" not in compose, \
@@ -270,16 +274,14 @@ def test_the_weights_dir_is_a_variable_in_every_chain():
                 "SUBTITLER_DOWNLOADS_DIR", "LLAMA_MODEL",
                 "BACKEND_URL"):
         assert var in tpl, f"{var} must be spelled out somewhere to copy from"
-    # one word picks the translator, and it is the same word the service's profile
-    # uses; .env is not a way to choose compose files or compose profiles
+    # .env picks settings, not compose files or compose profiles
     for var in ("COMPOSE_PROFILES", "COMPOSE_FILE", "COMPOSE_PROJECT_NAME"):
         assert var not in tpl, f"{var} would make .env a compose launcher, not a setting"
     assert len([ln for ln in tpl.splitlines() if ln.strip()]) <= 16, \
         "an env file that needs a essay per setting is a README in disguise"
     assert not any(p in base for p in ("/home/laurent", "/home/paseo")), \
         "a host path in a committed compose file is how the next machine stops working"
-    # `~` is what compose leaves alone and podman expands: an uncommented absolute
-    # path in .env.tpl would be some other machine's home (statfs: no such file)
+    # an uncommented absolute path would be some other machine's home
     uncommented = [ln for ln in tpl.splitlines()
                    if re.match(r"\s*SUBTITLER_(HF|MT)_MODELS_DIR=", ln)]
     assert not uncommented, f"{uncommented} hardcodes one machine's home"
@@ -322,9 +324,9 @@ def test_no_volume_is_interpolated_from_the_service_environment():
     volumes = "\n".join(app["volumes"])
     overlap = {v for v in re.findall(r"\$\{?(\w+)", volumes) if v in env_keys}
     assert not overlap, f"{overlap} would be replaced by the container path"
-    # mt.py's default is package-relative: wherever the image puts the package, that
-    # is where the GGUFs have to be. Hardcoding a mount path here is how an image that
-    # "has" the weights reports none of them.
+    # mt.py's default is package-relative: wherever the image puts the package is
+    # where the GGUFs have to be, so hardcoding a mount path here breaks an image
+    # that "has" the weights but reports none of them.
     workdir = [ln.split()[-1] for ln in DOCKERFILE.splitlines() if ln.startswith("WORKDIR ")]
     assert workdir, "the image installs the package under a known WORKDIR"
     target = f"{workdir[0]}/models/hy-mt3"

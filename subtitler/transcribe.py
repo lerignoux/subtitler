@@ -30,20 +30,6 @@ class Transcript:
     device: str
 
 
-def release():
-    # Drop the cached STT model so the translation model can have the GPU: a 4B chat
-    # model plus a 2B transcriber does not fit a 12GB card, so the stages take turns.
-    # Weights stay in the HF cache, so the next job reloads them.
-    _COHERE_CACHE.clear()
-    try:
-        import torch
-
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-    except ImportError:
-        pass
-
-
 def weights_dir() -> str:
     """Where STT and translation weights land: $HF_HOME, else huggingface_hub's default.
 
@@ -70,19 +56,13 @@ def model_is_cached(model_size: str) -> bool:
         return False
 
 
-# ---------------------------------------------------------------------------
-# Cohere Transcribe 2: the ASR engine, and the forced aligner that times every word
-# in the same pass (10ms). config.STT_MODELS names them.
-# ---------------------------------------------------------------------------
-
 def cohere_id(model_size: str) -> str:
     """The hub repo for a short name like 'cohere-transcribe-2.0-nano'."""
     return model_size if "/" in model_size else f"CohereLabs/{model_size}"
 
 
-# The model type transformers dispatches on for Cohere Transcribe 2. It lives on
-# transformers main only: a release answers `from_pretrained` for the repo but has
-# no such model, which reads as a download that never finishes.
+# transformers answers `from_pretrained` for the repo before it has the model type,
+# which reads as a download that never finishes
 _COHERE_TYPE = "cohere_asr_v2"
 _COHERE_READY: bool | None = None
 
@@ -212,8 +192,7 @@ def load_cohere(model_size: str, device: str | None = None):
     device = device or dev
     key = (model_size, device)
     if key in _COHERE_CACHE:
-        # the device the weights are actually on, not the one that was asked for: a
-        # model that fell back to CPU must not be handed back as if it were on cuda
+        # third value is the device the weights are actually on, not the one asked for
         model, processor, used = _COHERE_CACHE[key]
         return model, processor, used, "cached"
 
@@ -222,14 +201,13 @@ def load_cohere(model_size: str, device: str | None = None):
     dtype = torch.bfloat16 if same_device(device, "cuda") else torch.float32
 
     def load(dtype, device):
-        """`from_pretrained` reads `dtype` but not the device: whatever the device is,
-        the weights land on CPU, and the first layer answers
+        """`from_pretrained` reads `dtype` but not the device: the weights land on CPU
+        and the first layer answers
 
             Input type (CUDABFloat16Type) and weight type (CPUBFloat16Type)
             should be the same
 
-        the moment the inputs (which transcribe_cohere does move) reach them. Ask
-        after loading, before anything is run."""
+        so the model moves after loading, before anything is run."""
         model = AutoModelForSpeechSeq2Seq.from_pretrained(repo, dtype=dtype)
         model.to(device)
         return model.eval()
@@ -247,13 +225,8 @@ def load_cohere(model_size: str, device: str | None = None):
     else:
         note = ""
 
-    # Ask the weights where they are instead of trusting what was asked for: an image
-    # built without `load()`'s `.to(device)` answers CPUBFloat16Type to CUDA inputs and
-    # the failure looks like a torch bug. This makes it say which image to rebuild.
-    #
-    # And compare the way torch names a device, not string to string: `.to("cuda")`
-    # places the weights on `cuda:0`, which is the same device said two ways. The first
-    # version of this check called that a mismatch and failed a run that was working.
+    # where the weights really are: an image that forgot `.to(device)` fails as a
+    # torch bug instead. `same_device`, because `cuda:0` names the same GPU as `cuda`.
     placed = str(next(model.parameters()).device)
     if not same_device(placed, device):
         raise RuntimeError(
@@ -312,14 +285,9 @@ def char_timings(text: str, chunks: list[dict]) -> list[tuple[int, int, float, f
             when[i] = stamp
         pos = start + len(word)
 
-    # A character no chunk matched sits in the gap between its timed neighbours. It
-    # used to inherit the previous word's window whole, which is how two cues came to
-    # share seconds: an unaligned 圣诞树 next to an aligned 谁 took over 2.00->2.48 and
-    # showed up beside it.
-    # A character no chunk matched sits in the gap between its timed neighbours. It
-    # used to inherit the previous word's window whole, which is how two cues came to
-    # share seconds: an unaligned 圣诞树 next to an aligned 谁 took over 2.00->2.48 and
-    # showed up beside it. A run of them gets the gap spread across it instead.
+    # a character no chunk matched sits in the gap between its timed neighbours, and
+    # used to inherit the previous word's window whole: two cues shared seconds. A run
+    # of them gets the gap spread across it instead.
     stamps: list[tuple[float, float]] = [None] * len(when)   # type: ignore[assignment]
     prev_end, i = 0.0, 0
     while i < len(when):
@@ -447,25 +415,17 @@ def transcribe_cohere(audio: Path, model_size: str, language: str = "auto",
     import torch
 
     lang = None if language in (None, "auto") else language
-    # Ask the model what it is rather than comparing the device to a string. This asked
-    # `device == "cuda"`, and load_cohere hands back the name torch gave the weights
-    # (`cuda:0`), so the answer was False and the inputs went out float32 while the
-    # weights were bf16:
-
-    #     Input type (float) and bias type (c10::BFloat16) should be the same
-
-    # The weights also know when they fell back to CPU fp32, which is the other half of
-    # why the dtype must not be guessed from the request.
+    # what the weights actually are, not what was asked for: the inputs must match it,
+    # and they are not when an image fell back to CPU fp32
     dtype = next(model.parameters()).dtype
     inputs = processor.apply_transcription_request(str(audio), language=lang)
     inputs = moved_to_dtype(inputs.to(device), dtype)
     with torch.inference_mode():
         out = model.generate(**inputs, return_alignment_logits=True)
     texts = processor.decode(out.sequences, skip_special_tokens=True)
-    # one text per chunk of the audio, one alignment per audio (absolute times).
-    # The logits stay where the model put them: they are frames x vocab (~1 GB for a
-    # long chunk), and torchaudio's forced_align, which align_word_timestamps ends up
-    # calling, has a CUDA kernel.
+    # one text per chunk of audio, one alignment per audio (absolute times): the
+    # logits stay frames x vocab, ~1 GB for a long chunk, and torchaudio's
+    # forced_align has a CUDA kernel
     aligned = processor.align_word_timestamps(
         texts, out.alignment_logits, inputs["attention_mask"],
         language=lang, audio_chunk_index=inputs["audio_chunk_index"])

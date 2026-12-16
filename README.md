@@ -359,17 +359,19 @@ the file that was named.
 ## Tests
 
 ```bash
-pip install -e ".[test]"     # what the suite imports (DEBUG=1 puts the same in the image)
+pip install -e ".[test]"     # what the suite imports, and ruff (DEBUG=1: same in the image)
+ruff check subtitler tests tools     # the python linter, [tool.ruff] in pyproject.toml
 npm ci                       # eslint, for the browser app
 npm run lint                 # the app/ modules: no build step, so the linter is the check
 npm run test:js              # node --test, the modules app.js imports
-./tests/run.sh               # pytest + node --test (unit + ffmpeg.wasm integration)
+./tests/run.sh               # all four: ruff, eslint, pytest, node --test
 ./tests/smoke.sh             # docker build + endpoint checks
 SMOKE_TRANSCRIBE=1 ./tests/smoke.sh   # + a real transcription end to end
 ```
 
-CI (`.github/workflows/ci.yml`) runs `npm run lint`, `npm run test:js` and pytest on
-every push and pull request. It does not build the image — that is 6 GB of torch, and
+CI (`.github/workflows/ci.yml`) runs both linters and both test suites on every push and
+pull request: `npm run lint` + `npm run test:js` for the browser, `ruff check` + pytest
+for the service. `tests/run.sh` is the same four commands locally. It does not build the image — that is 6 GB of torch, and
 the image's own `python -c` probes are what prove `requirements.txt` — but it does ask
 whether the dependency set still resolves.
 

@@ -1,6 +1,6 @@
 """The CI file is a claim about this repository, so the suite checks it the way it
 checks the compose file: what would break, and what the workflow would notice."""
-import re
+import tomllib
 from pathlib import Path
 
 import yaml
@@ -35,6 +35,25 @@ def test_the_browser_app_is_linted_and_its_tests_run():
     config = (ROOT / "eslint.config.js").read_text()
     assert "app/vendor" in config, "ffmpeg.wasm is downloaded, not ours to lint"
     assert "globals" in config and "browser" in config, "the app runs in a browser"
+
+
+def test_the_python_is_linted_as_well_as_the_browser():
+    """The web job's `npm run lint` has an equivalent here: ruff comes from the `[test]`
+    extra, so one `pip install` gives CI the linter, and `tests/run.sh` runs the same four
+    commands a contributor would."""
+    runs = run_of(PY_STEPS)
+    assert "ruff check" in runs, "the python half gets a linter too, before pytest"
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    assert any(d.startswith("ruff")
+               for d in pyproject["project"]["optional-dependencies"]["test"]), \
+        "the linter is installed by the same command CI uses"
+    # the rule set is a claim about the code: the default errors, plus pyupgrade
+    assert pyproject["tool"]["ruff"]["lint"]["select"] == ["E4", "E7", "E9", "F", "UP"]
+    run_sh = (ROOT / "tests/run.sh").read_text()
+    for lint in ("ruff", "eslint"):
+        assert lint in run_sh, f"tests/run.sh is expected to run {lint}: local lint is CI lint"
+    assert run_sh.count("subtitler tests tools") == run_of(PY_STEPS).count("subtitler tests tools"), \
+        "the same files, the same order: a path list that drifts lints something else"
 
 
 def test_the_python_suite_runs_without_the_stt_engine():

@@ -2,7 +2,8 @@ name: CI
 
 # Two things must stay true for this repo to build on a fresh machine: the browser app
 # lints clean, and the python suite passes. Both are checked here so a pull request
-# cannot be the place that finds out.
+# cannot be the place that finds out. Each language is linted before it is tested:
+# eslint for app/*.js (`npm run lint`), ruff for subtitler/ and tests/ (`ruff check`).
 #
 # The image itself is not built here: it installs 6 GB of CUDA torch. `docker build`
 # runs the probes that would catch a broken requirements.txt (see the Dockerfile's
@@ -48,4 +49,7 @@ jobs:
       # torch and transformers load inside load_cohere(), so the suite needs neither.
       - name: install what the suite imports
         run: pip install -e ".[test]"
+      # the linter: ruff ships in the [test] extra above, so CI and `tests/run.sh` ask the
+      # same question of the same files
+      - run: ruff check subtitler tests tools
       - run: python -m pytest tests -q

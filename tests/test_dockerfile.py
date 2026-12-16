@@ -356,9 +356,6 @@ def test_the_llama_service_command_starts_at_the_flags():
 def test_the_translator_address_is_the_compose_service():
     """config.py's default has to be the service docker-compose.yml names, or a plain
     `docker compose up` reaches nothing."""
-    import re
-    import subprocess
-    import sys
 
     from subtitler.config import BACKEND_URL
 

@@ -2,8 +2,7 @@ import sys
 import types
 
 from subtitler import burn, config
-from subtitler.burn import style_for
-from subtitler.config import (CUDA_LIBS, BURN_STYLE, cuda_libs_ok, cuda_status,
+from subtitler.config import (BURN_STYLE, cuda_libs_ok, cuda_status,
                               detect_device, font_for)
 from tests.conftest import needs_ffmpeg
 

@@ -29,7 +29,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from . import gguf
-from .config import (AUDIO_LANGS, BACKEND_URL, CHUNK_MINS, INPUT_DIRS,
+from .config import (AUDIO_LANGS, CHUNK_MINS, INPUT_DIRS,
                      MAX_UPLOAD_BYTES, SUB_LANGS,
                      cuda_status, detect_device, font_for, stt_model, stt_models)
 from .media import check_tools

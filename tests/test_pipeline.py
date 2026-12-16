@@ -212,4 +212,4 @@ def test_the_job_log_names_a_served_translator(sample_video, tmp_path, stubs, mo
     pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", sub_lang="zh",
                  stage=seen.append)
 
-    assert f"translating fr -> zh with Hy-MT3-30B-A3B-IQ2.gguf" in seen
+    assert "translating fr -> zh with Hy-MT3-30B-A3B-IQ2.gguf" in seen

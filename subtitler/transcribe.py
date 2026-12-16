@@ -5,8 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import (CHUNK_MINS, DEFAULT_MODEL, MODEL_DOWNLOAD_HINT, STT_MODELS,
-                     detect_device, stt_model)
+from .config import (CHUNK_MINS, DEFAULT_MODEL, MODEL_DOWNLOAD_HINT, detect_device, stt_model)
 from .media import (audio_duration, energy_profile, part_path, quiet_cuts, slice_audio)
 
 # (model, device) -> (model, processor, device the weights are actually on)

@@ -12,14 +12,13 @@ What these tests guard:
 import json
 import re
 import sys
-import types
 from pathlib import Path
 
 import pytest
 
 from subtitler import translate
 from subtitler.config import (
-    AUDIO_LANGS, MODEL_DOWNLOAD_HINT, MT_CONTEXT_CUES, BACKEND_HINT, SUB_LANGS,
+    AUDIO_LANGS, MT_CONTEXT_CUES, BACKEND_HINT, SUB_LANGS,
 )
 from subtitler.transcribe import Segment
 
@@ -399,7 +398,6 @@ def test_the_proxy_env_never_reaches_the_translator_call(tmp_path):
     import json
     import os
     import subprocess
-    import sys
     from pathlib import Path
     import threading
     from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -439,7 +437,6 @@ def test_the_translator_is_never_loaded_into_this_process(tmp_path):
     import json
     import os
     import subprocess
-    import sys
     import threading
 
     class Translator(BaseHTTPRequestHandler):

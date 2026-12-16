@@ -173,7 +173,7 @@ def quiet_point(levels: list[float], block_secs: float, lo: float, hi: float,
     lo_b, hi_b = int(lo / block_secs), int(hi / block_secs)
     if hi_b - lo_b < span:
         return target
-    total, running, best, best_at = 0.0, 0.0, None, target
+    running, best, best_at = 0.0, None, target
     for i in range(lo_b, min(hi_b, len(levels))):
         running += levels[i]
         if i - lo_b >= span:

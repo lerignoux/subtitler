@@ -36,6 +36,19 @@ def test_the_build_imports_the_app_it_installed():
     assert 'python -c "import subtitler.api' in DOCKERFILE, "the app, imported at build time"
 
 
+def test_there_is_no_command_line_left_to_run():
+    """One way in: the HTTP API. A `subtitler` command would be a second front door that
+    drifts — it used to be the only way to mux, burn or ask what device is in use, and the
+    API answers all three now."""
+    for gone in ("cli.py", "remote.py"):
+        assert not (ROOT / "subtitler" / gone).exists(), f"{gone} is back: run it through the API"
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    assert "scripts" not in pyproject["project"], "the package would install a console script"
+    smoke = (ROOT / "tests/smoke.sh").read_text()
+    assert "subtitler.cli" not in smoke, \
+        "the smoke test would ask the container to run a command that no longer exists"
+
+
 def test_requirements_name_everything_the_app_imports():
     """The one place a dependency can be missed: a module subtitler/ imports that
     requirements.txt does not name is installed by accident of something else depending

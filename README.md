@@ -22,7 +22,7 @@ then do the video work **in the browser** with FFmpeg.wasm.
 | `.srt` | server | download link, always produced |
 | subtitle track inside `.mkv` / `.mp4` | browser | `-c copy` mux, no re-encode — **default** |
 | burned-in captions | browser | libass `subtitles` filter + libx264 |
-| `.vtt` / `.json` | server | API and CLI only (`-f srt,vtt,json`), not in the UI |
+| `.vtt` / `.json` | server | `formats=srt,vtt,json` only, not in the UI |
 
 The web UI asks for nothing beyond the file: one dropdown for the video output
 (**embed subtitle track** / **burn into video** / **nothing**), embed being the
@@ -45,7 +45,7 @@ loaded into the app container, so the model can be as big as its own process nee
 languages, 3B active parameters, translates here. See *Serving the translator* below.
 
 `--mt-context` / `SUBTITLER_MT_CONTEXT` says how many neighbouring cues each cue is
-given; `subtitler info` and `GET /api/health` report which translator answered and
+given; `GET /api/health` answers which translator answered and
 whether it was reachable, because "the translation did not change" usually means old
 code is running.
 
@@ -100,28 +100,26 @@ the weights.
 
 ```bash
 cp .env.tpl .env            # LLAMA_MODEL and the model dirs; BACKEND_URL is optional
-subtitler mt get 30b        # hf download, but the name is the model
+./tools/get-model.sh 30b    # the name is the model; hf download does the rest
 docker compose up -d
-docker compose exec subtitler python -m subtitler.cli info   # translator: Hy-MT3-30B-A3B-Q4_K_M.gguf reachable at http://llama:9931
+curl -s localhost:8765/api/health | grep -E '"version"|translator|gguf' -A3
 ```
 
 `LLAMA_MODEL` in `.env` says which GGUF that container loads, and `BACKEND_URL` only
 matters for a llama.cpp somewhere else: another machine, another port.
 
-On the host, one command for the server and one run that reaches it:
-
-```bash
-subtitler mt serve 30b
-subtitler interview.opus -s fr                      # BACKEND_URL=http://127.0.0.1:9931
-```
-
-`subtitler mt list` prints the names, sizes and which are on disk; `subtitler mt serve NAME --print` prints the `llama-server` command it would run (`-ngl 0` keeps every layer on the CPU, `--jinja` renders Hy-MT3's chat template, `-c 8192` is what the model card states) instead of running it, and `--gpu` offloads them instead.
+`./tools/get-model.sh` with no argument prints the names, their sizes and which are on
+disk. To run the translator somewhere the compose file does not manage, start
+`llama-server` yourself with the flags that file passes: `-ngl 0` keeps every layer on
+the CPU, `--jinja` renders Hy-MT3's chat template, `-c 8192` is what the model card
+states. Then point `BACKEND_URL` at it.
 
 And when the interview is full of names, tell the translator what they become:
 
 ```bash
 printf '英伟达\tNvidia\n简硬\tJian-Rou\n' > terms.tsv
-subtitler interview.opus -s fr --mt-glossary terms.tsv
+curl -F "path=/root/downloads/interview.mkv" -F "sub_lang=fr" -F "mt_glossary=@terms.tsv" \
+  http://localhost:8765/api/transcribe
 ```
 
 Sizes, and what they cost (30B-A3B has ~3B active parameters, so CPU-only is
@@ -135,17 +133,16 @@ usable: ~10 tokens/s, ~3 s per cue):
 | (Hy-MT3-1.8B-Q4_K_M) | 1.4 GB | fast, and needs the leak guard below to behave |
 
 **Where the weights live.** Nothing is downloaded into the image: the weights
-mount in from the host, so one download serves the host CLI and the container
-alike. By default that is `~/models/subtitler/{hf,hy-mt3}` under whoever runs
-compose (`~`, expanded by compose itself, never a hardcoded `/home/<name>` — a path
-copied from another machine is why every container dies with
-`statfs … no such file or directory`). `.env` overrides both dirs; the CLI on the
-host needs the same paths exported, since it does not read `.env`.
+mount in from the host, so one download serves the app and the translator alike. By
+default that is `~/models/subtitler/{hf,hy-mt3}` under whoever runs compose (`~`,
+expanded by compose itself, never a hardcoded `/home/<name>` — a path copied from
+another machine is why every container dies with
+`statfs … no such file or directory`). `.env` overrides both dirs.
 
 | what | where | get it with |
 |---|---|---|
-| Hy-MT3 GGUFs | `~/models/subtitler/hy-mt3/`, or `SUBTITLER_MT_MODELS_DIR` in `.env` | `subtitler mt get 30b` |
-| the `llama-server` binary | not downloaded: the `llama` service pulls `ghcr.io/ggml-org/llama.cpp:server-b13016`; to build llama.cpp yourself, set `SUBTITLER_LLAMA_SERVER` to it and run `subtitler mt serve` | see `docker-compose.yml` |
+| Hy-MT3 GGUFs | `~/models/subtitler/hy-mt3/`, or `SUBTITLER_GGUF_DIR` in `.env` | `./tools/get-model.sh 30b` |
+| the `llama-server` binary | not downloaded: the `llama` service pulls `ghcr.io/ggml-org/llama.cpp:server-b13016` | see `docker-compose.yml` |
 | the STT weights | `$HF_HOME`, mounted in the container from `SUBTITLER_HF_MODELS_DIR` | downloaded on first run, or `hf download CohereLabs/cohere-transcribe-2.0` |
 
 ### Speech to text
@@ -160,12 +157,12 @@ trusting whole-sentence segments.
 | `cohere-transcribe-2.0` | 2B | best accuracy, ~9 GB RAM in bf16 — **the default** |
 | `cohere-transcribe-2.0-nano` | 1B | ~2 GB RAM, the CPU-friendly one: ~30 s for 87 s of audio on 8 cores |
 
-Whisper used to be here, and it is what `-m large-v3` asks for: the CLI refuses that
-name and says so. On the Chinese interview that started this branch, whisper `small`
+Whisper used to be here, and it is what `model=large-v3` asks for: that name is refused
+and says why. On the Chinese interview that started this branch, whisper `small`
 wrote "Envie de voir" for 英伟达 while the nano checkpoint wrote the whole dialogue,
 so the older engine had nothing left to contribute.
 
-`subtitler info` prints the whole list and which one it would pick by default.
+`GET /api/health` answers the whole list (`stt_models`) and the one a run picks by default (`default_model`).
 
 Two things to know before using it:
 
@@ -200,7 +197,7 @@ pause rather than between two words of one sentence. Parts are cut with ffmpeg, 
 memory, and each is deleted as soon as its cues are in.
 
 `SUBTITLER_CHUNK_MINS` sets the part length (default 30, `0` sends the whole recording
-in one batch); `subtitler info` prints the value a job would use.
+in one batch); `GET /api/health` answers it as `stt.chunk_mins`.
 
 What the served prompt looks like is not a free choice: it is the instruction the
 model was trained on, copied out of its model card. The small sizes (1.8B, and
@@ -267,7 +264,7 @@ Or skip the download altogether by fetching on the host into the mounted dir:
 
 ```bash
 HF_HOME=~/models/subtitler/hf hf download CohereLabs/cohere-transcribe-2.0-nano
-subtitler mt get 30b                            # the translator's GGUF, fr/zh output
+./tools/get-model.sh 30b                         # the translator's GGUF, fr/zh output
 ```
 
 (`huggingface-cli download` on older huggingface_hub). A failed load now names
@@ -295,101 +292,69 @@ every 1.5 s, which is what it used to do (at 800 ms) before the socket existed.
 ```bash
 ./tools/install.sh          # ffmpeg + fonts + venv + deps + ffmpeg.wasm
 source .venv/bin/activate
-subtitler serve --port 8765
+uvicorn subtitler.api:app --port 8765
 ```
 
 The two `.env` paths are what the containers mount, so point the host at the same
- directories to share one set of weights (`.env` is read by docker compose, not by
-the CLI):
+directories to share one set of weights (`.env` is read by docker compose):
 
 ```bash
-export SUBTITLER_MT_MODELS_DIR=$HOME/models/subtitler/hy-mt3
+export SUBTITLER_GGUF_DIR=$HOME/models/subtitler/hy-mt3
 export HF_HOME=$HOME/models/subtitler/hf
-subtitler info            # prints both, and which GGUFs are on disk
+./tools/get-model.sh        # prints the GGUF names and which are on disk
 ```
 
-## CLI
+## One way in: the HTTP API
 
-```bash
-subtitler info                                  # device, models, languages
-subtitler video.mp4 -s en -f srt,vtt            # subtitles next to the file
-subtitler video.mkv --mux                       # subtitles + muxed copy, all local
-subtitler video.mkv --burn -s zh                # burn server-side (needs CJK font)
-subtitler interview.opus -s fr                  # Hy-MT3 over the BACKEND_URL translator
-subtitler interview.opus -s fr --backend-url http://127.0.0.1:9931   # a translator elsewhere
-subtitler *.mkv -m cohere-transcribe-2.0-nano --json
-```
+Everything the old `subtitler` command did sits behind one API: `POST /api/transcribe`
+with a file or a `path=`, then poll `GET /api/jobs/{id}`, then download what it made.
+The browser uses the same routes, over a websocket it opens itself.
+
+| field | |
+|---|---|
+| `model`, `language`, `sub_lang`, `formats` | what to run, what to write |
+| `file=` | upload the media (what the browser does), under `SUBTITLER_MAX_UPLOAD` |
+| `path=` | name a file the server can already read: no upload, no size limit |
+| `mux=1` | answer with a copy of the video that carries the subtitle track, no re-encode |
+| `burn=1` | answer with a copy whose pictures have the cues baked in (needs the target script's font) |
+| `backend_url`, `mt_context`, `mt_glossary` | the translator: an address other than `BACKEND_URL`, the cue window, a TSV |
+
+A `path` outside the jobs dir or the `SUBTITLER_INPUT_DIRS` mounts is refused, and so is
+a glossary: that is the only thing standing between an HTTP client and your filesystem.
+
+`GET /api/health` answers the device, the STT engine's deps and warnings, the GGUFs and
+which are on disk, the translator's address and whether it answers, the version the app
+was built with, and the upload limit. `GET /api/jobs` lists recent jobs, newest first.
 
 ## Big files (over 1 GB)
 
-The browser refuses them: ffmpeg.wasm holds the whole input in memory, and the
-API rejects uploads over `SUBTITLER_MAX_UPLOAD` (default 1 GB). Use the CLI
-against the same server instead — it extracts the audio with your local ffmpeg,
-uploads only that (~360 KB/min), and re-integrates locally:
+The browser refuses them: ffmpeg.wasm holds the whole input in memory, and the API
+rejects uploads over `SUBTITLER_MAX_UPLOAD` (default 1 GB). A `path=` has no such limit:
+the file works where it is, 10-second chunks of PCM at a time into the STT model, and
+`mux=1` / `burn=1` produce the finished video on the server, which is where the video
+already is.
 
 ```bash
-subtitler big.mkv --server http://localhost:8765 --mux    # no re-encode, fast
-subtitler big.mkv --server http://localhost:8765 --burn   # re-encodes locally
+BASE=http://192.168.2.10:8765
+curl -F path=/root/downloads/big.mkv -F sub_lang=fr -F mux=1 $BASE/api/transcribe
+JOB=<job_id from the answer>
+curl -s $BASE/api/jobs/$JOB | jq '.download'   # srt, vtt, json, and muxed or burned
+curl -OJ $BASE/api/jobs/$JOB/file/muxed
 ```
 
-The server never sees the video, only the opus track. `--server` works with any
-number of files in one call and prints the same progress bar as the web UI.
+### The container's own folders
 
-### The CLI inside the container
-
-The other way round: run the CLI where ffmpeg, CUDA, the weights and the
-translator already are. It only sees what the compose file mounts, and the
-target of a mount is written out, not `~` — compose expands `~` on the left of a
-mount and leaves it alone on the right, and the image runs as root, so `~` there
-is `/root`:
+What a job may read is what the compose file mounts, and the target of a mount is
+written out, not `~` — compose expands `~` on the left of a mount and leaves it alone on
+the right, and the image runs as root, so `~` there is `/root`:
 
 | your machine | in the container |
 |---|---|
 | `./jobs` | `/app/jobs` |
 | `SUBTITLER_DOWNLOADS_DIR` (default `~/downloads`, set to `~/downloads/ai` here) | `/root/downloads` |
 
-```bash
-docker compose exec subtitler subtitler /root/downloads/input/interview.mkv -s fr -f srt,vtt
-```
-
-The `.srt` lands back on the host next to the file, and `--mux`/`--burn` work
-there too (the image has ffmpeg and the CJK fonts). Add `:ro` to that mount if
-the container should never write into your downloads.
-
-## curl (no docker socket needed)
-
-The API is the entry point for anything that can only make an HTTP request — a
-cron job, another container, an agent. No websocket required: `POST`, then poll,
-then download.
-
-```bash
-BASE=http://192.168.2.10:8765
-
-# what is running, and is the translator reachable
-curl -s $BASE/api/health | jq '.device, .translator, .translator_ready'
-
-# hand it the media: upload it…
-curl -s -X POST -F file=@interview.mkv -F sub_lang=fr -F formats=srt,vtt $BASE/api/transcribe
-# …or name a file the server can already read (no upload, no 1 GB limit):
-curl -s -X POST -F path=interview.mkv -F sub_lang=fr $BASE/api/transcribe          # in ./jobs
-# curl -s -X POST -F path=/root/downloads/interview.mkv -F sub_lang=fr $BASE/api/transcribe
-
-JOB=<job_id from the answer>
-curl -s $BASE/api/jobs/$JOB                    # status, progress, message, download URLs
-curl -s -OJ $BASE/api/jobs/$JOB/file/srt
-curl -s $BASE/api/jobs                         # lost the id? newest jobs first
-```
-
-Form fields: `file` or `path` (exactly one), `model`, `language`, `sub_lang`,
-`formats`, and the translator's own: `backend_url` (a translator somewhere other
-than `BACKEND_URL`), `mt_context`, `mt_glossary` (a server-side path, like `path`). A `path` outside the jobs dir
-or the `SUBTITLER_INPUT_DIRS` mounts is refused, and so is a glossary: that is
-the only thing standing between an HTTP client and your filesystem.
-
-Burn-in and track muxing are deliberately not in the API — they re-encode video,
-which is the browser's and the CLI's job. An over-long upload answers 413 with
-either of those answers in its message.
-
+Anything under either is a `path=` a job may read, and what it writes lands back next to
+the file that was named.
 ## Tests
 
 ```bash
@@ -415,8 +380,8 @@ re-encodes the video with no text at all.
 ## Limits
 
 - Browser processing keeps input and output in wasm memory: stay under 1 GB per
-  file, and expect a single-threaded libx264 encode. Above that use the CLI with
-  `--server`.
+  file, and expect a single-threaded libx264 encode. Above that post a `path=` and
+  let the server `mux=1` or `burn=1` the video where it already is.
 - Burning CJK captions downloads a CJK font (~20MB) once per session.
 - Embedded tracks: `.mkv` (srt) and `.mp4/.mov` (mov_text). WebM tracks are not
   supported by the wasm core.
@@ -431,15 +396,15 @@ re-encodes the video with no text at all.
 | `Failed to copy ... No space left on device` while installing torch | the CUDA torch is ~6GB unpacked once the `nvidia-*-cu13` deps come with it, and the `--mount=type=cache,target=/root/.cache/uv` layer cache lives on the same disk. Prune it (`podman image prune`, `buildah rm`) and build on a filesystem with room |
 | `Input type (float) and bias type (c10::BFloat16)`, or a device note naming the same GPU twice | the running container predates the device and dtype fixes: grep the container as above, then `up -d --force-recreate` |
 | `WARNING: Invalid HTTP request received` | something is speaking TLS to the plain HTTP port; open `http://127.0.0.1:8765` explicitly, or point your proxy at `proxy_pass http://127.0.0.1:8765;` |
-| `load_audio requires soundfile and soxr, which were not found` | the image predates those two being in requirements.txt — `transformers` does not declare them. Rebuild; `subtitler info` prints an `stt deps:` line naming every one |
-| `Could not load this library: .../torchaudio/lib/libtorchaudio.so` | torch and torchaudio are not the same build. `subtitler info` prints an `stt deps:` line naming it. Rebuild: the Dockerfile installs the pair from one index (`TORCH_INDEX`) |
-| `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but torch's CUDA libraries are not where the loader looks: `LD_LIBRARY_PATH` points at the venv's `nvidia/cublas/lib`. Rebuild with `--no-cache`, or mount the host libs; `subtitler info` prints why cuda is off |
+| `load_audio requires soundfile and soxr, which were not found` | the image predates those two being in requirements.txt — `transformers` does not declare them. Rebuild; `GET /api/health` answers `stt.deps` naming every one |
+| `Could not load this library: .../torchaudio/lib/libtorchaudio.so` | torch and torchaudio are not the same build. `GET /api/health` answers `stt.deps` naming it. Rebuild: the Dockerfile installs the pair from one index (`TORCH_INDEX`) |
+| `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but torch's CUDA libraries are not where the loader looks: `LD_LIBRARY_PATH` points at the venv's `nvidia/cublas/lib`. Rebuild with `--no-cache`, or mount the host libs; `GET /api/health` answers `cuda.reason` |
 | a job dies at the translation step with `-> 503:` and no body | the container's HTTP_PROXY was aimed at the translator: `NO_PROXY` must list `localhost,127.0.0.1,llama`. The code ignores the proxy for that call anyway, so this is an image from before the fix — rebuild it |
 | a job stuck at 0% "downloading … weights" | the container has no direct internet: runtime proxy in `docker-compose.override.yml` (see Network and model weights) or pre-download into `~/models/subtitler/hf` |
 | `The task translation has been removed from transformers` | an old image built against `transformers>=4.44`. Rebuild (`docker compose build --no-cache`): the translator is a chat model driven by `subtitler/translate.py`, no `translation` pipeline involved |
 | `No solution found when resolving dependencies` / `only transformers<=5.13.0 is available`, or uv source-building numpy until meson blames `Python.h` | a `UV_EXCLUDE_NEWER` in the build args older than the pins: transformers 5.27 and the torch/torchaudio 2.11.0 pair were uploaded after that date, so uv filters them out. Remove the arg (per package: `UV_EXCLUDE_NEWER_PACKAGE`); the image installs wheels only (`--no-build`) |
-| a fr/zh job dies on `http://llama:9931 -> ...` | the llama.cpp container is not up, or still loading its 19.5 GB (`docker compose logs llama` waits for "listening on"); `subtitler info` prints the address the app container is actually asking, and whether it answers |
+| a fr/zh job dies on `http://llama:9931 -> ...` | the llama.cpp container is not up, or still loading its 19.5 GB (`docker compose logs llama` waits for "listening on"); `GET /api/health` answers the address the app container asks (`backend_url`) and whether it is up (`translator_ready`) |
 | the translated text contains `Traduction en français :` or `**` | an old image without the leak guard, or a translator too small for the prompt shape. The cue is retried with no background information since this branch; check `translator=` in `/api/health` |
-| `-m cohere-*` dies on `cohere_asr_v2` (`KeyError`, or `unsupported model type`) | the installed transformers is older than 5.27, the release that added the model type: `subtitler info` prints the version, and `docker compose build --no-cache subtitler` installs the pinned one |
+| `-m cohere-*` dies on `cohere_asr_v2` (`KeyError`, or `unsupported model type`) | the installed transformers is older than 5.27, the release that added the model type: `GET /api/health` answers `version`, and `docker compose build --no-cache subtitler` installs the pinned one |
 | `ImportError: align_word_timestamps requires the torchaudio library` | torchaudio is missing, or torch and torchaudio are not the same build (its ops are compiled against one torch, and loaded from one index). Same fix as the row above |
 | the transcript is missing syllables, or a Cue is a single letter | an old image that built cue text from the Aligner's words instead of the Transcript. Only the timings come from the Aligner — a Glossary stops matching when 英伟达 becomes 英达 |

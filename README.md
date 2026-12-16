@@ -237,12 +237,17 @@ Nothing in the image builds from source: `uv pip install --no-build` fails the b
 naming the package that has no wheel, which is what a `UV_EXCLUDE_NEWER` older than the
 pins turns into. So no compiler and no cmake are installed.
 
-A GPU that needs no CUDA of its own: the `LD_LIBRARY_PATH` in the image points at the
-`nvidia/cublas/lib` of the wheel, because a torch >= 2.15 one is the wrong soname.
+A GPU that needs no CUDA of its own: the `LD_LIBRARY_PATH` in the image names both
+places a torch wheel keeps its `libcublas` — the `nvidia/cublas/lib` of the venv and
+`torch/lib` — plus `/usr/local/cuda/lib64`, which the compose file can bind from the
+host. The soname has to match the torch build, so a torch >= 2.15 one is the wrong one.
 
-`/api/health` reports `cuda: {ok, reason}`, and `device:` is the same answer. A GPU
-whose cuBLAS will not load is reported as `cpu`, and a load that fails on it falls
-back to the CPU and says so in the job's result instead of dying.
+`/api/health` reports `cuda: {ok, reason}`, and `device:` is the same answer. The answer
+comes from torch running a cuBLAS op on a cuda tensor, not from the loader looking for a
+soname: a wheel that carries its own `libcublas` reaches it by rpath, and a probe based
+on `ctypes` called that GPU unusable and ran a full movie on the CPU (2026-12-17). A GPU
+that really cannot be used is reported as `cpu`, and a load that fails on it falls back
+to the CPU and says so in the job's result instead of dying.
 
 ### Network and model weights
 
@@ -401,7 +406,7 @@ re-encodes the video with no text at all.
 | `WARNING: Invalid HTTP request received` | something is speaking TLS to the plain HTTP port; open `http://127.0.0.1:8765` explicitly, or point your proxy at `proxy_pass http://127.0.0.1:8765;` |
 | `load_audio requires soundfile and soxr, which were not found` | the image predates those two being in requirements.txt — `transformers` does not declare them. Rebuild; `GET /api/health` answers `stt.deps` naming every one |
 | `Could not load this library: .../torchaudio/lib/libtorchaudio.so` | torch and torchaudio are not the same build. `GET /api/health` answers `stt.deps` naming it. Rebuild: the Dockerfile installs the pair from one index (`TORCH_INDEX`) |
-| `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but torch's CUDA libraries are not where the loader looks: `LD_LIBRARY_PATH` points at the venv's `nvidia/cublas/lib`. Rebuild with `--no-cache`, or mount the host libs; `GET /api/health` answers `cuda.reason` |
+| `Library libcublas.so.12 is not found or cannot be loaded` | the container sees the GPU but torch cannot reach a cuBLAS: rebuild with `--no-cache` (the image names `nvidia/cublas/lib` *and* `torch/lib` on `LD_LIBRARY_PATH`), or mount the host libs; `GET /api/health` answers `cuda.reason` and it quotes what torch itself said |
 | a job dies at the translation step with `-> 503:` and no body | the container's HTTP_PROXY was aimed at the translator: `NO_PROXY` must list `localhost,127.0.0.1,llama`. The code ignores the proxy for that call anyway, so this is an image from before the fix — rebuild it |
 | a job stuck at 0% "downloading … weights" | the container has no direct internet: runtime proxy in `docker-compose.override.yml` (see Network and model weights) or pre-download into `~/models/subtitler/hf` |
 | `The task translation has been removed from transformers` | an old image built against `transformers>=4.44`. Rebuild (`docker compose build --no-cache`): the translator is a chat model driven by `subtitler/translate.py`, no `translation` pipeline involved |

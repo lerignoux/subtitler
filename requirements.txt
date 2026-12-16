@@ -49,5 +49,10 @@ huggingface_hub>=1.0
 
 # --- the service ------------------------------------------------------------------
 fastapi>=0.115
+# uvicorn alone cannot answer a websocket: it needs an ASGI ws implementation, and
+# /api/jobs/{id}'s live progress is a websocket. Without this the browser's socket is
+# refused (uvicorn logs "No supported WebSocket library detected") and the page falls
+# back to polling every few seconds.
 uvicorn>=0.30
+websockets>=12
 python-multipart>=0.0.12

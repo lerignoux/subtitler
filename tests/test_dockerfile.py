@@ -11,9 +11,17 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = (ROOT / "Dockerfile").read_text()
 
 
-def test_ld_library_path_points_at_the_nvidia_wheel_not_torch():
-    assert "nvidia/cublas/lib" in DOCKERFILE
-    assert "torch/lib" not in DOCKERFILE, "torch >= 2.15 ships libcublas.so.13, the wrong soname"
+def test_ld_library_path_names_a_cublas_the_pinned_torch_actually_ships():
+    """The loader path is one decision with the torch pin: which directory holds a
+    libcublas.so.12 depends on which wheel is installed. The venv's `nvidia/cublas/lib`
+    covers a wheel that declares the nvidia packages; `torch/lib` covers the one that
+    bundles them, and its soname is only right while the pin is on the CUDA 12 line
+    (torch >= 2.15 would carry libcublas.so.13 and this path would be a lie)."""
+    assert "nvidia/cublas/lib" in DOCKERFILE and "torch/lib" in DOCKERFILE
+    pin = re.search(r"ARG TORCH_VERSION=(\S+)", DOCKERFILE).group(1)
+    major_minor = tuple(int(x) for x in pin.split(".")[:2])
+    assert major_minor < (2, 15), f"torch {pin} ships libcublas.so.13, not the .12 named here"
+    assert "/usr/local/cuda/lib64" in DOCKERFILE, "the host CUDA toolkit, bind mounted"
 
 
 def test_the_dockerfile_is_the_whole_build_no_base_image_to_pull():

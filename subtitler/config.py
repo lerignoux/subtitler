@@ -121,7 +121,11 @@ CUDA_LIBS = ("libcuda.so.1", "libcublas.so.12")
 
 
 def cuda_libs_ok() -> str:
-    """First CUDA library that cannot be loaded, '' when all load."""
+    """First CUDA library that cannot be loaded, '' when all load.
+
+    A diagnostic, not the gate: a `pip install torch` wheel carries its own libcublas
+    inside `torch/lib`, reached by the rpath torch was linked with, and `ctypes` does
+    not search that path. So this says nothing about whether torch can use the GPU."""
     import ctypes
 
     for lib in CUDA_LIBS:
@@ -133,7 +137,7 @@ def cuda_libs_ok() -> str:
 
 
 def cuda_status() -> tuple[bool, str]:
-    """(usable, why not) for GPU STT. A visible GPU is not enough, cuBLAS must load too."""
+    """(usable, why not) for GPU STT. A visible GPU is not enough: cuBLAS must load too."""
     try:
         import torch
     except ImportError:
@@ -144,11 +148,18 @@ def cuda_status() -> tuple[bool, str]:
     except Exception:
         return False, "no GPU visible in the container"
 
-    missing = cuda_libs_ok()
-    if missing:
-        return False, (f"GPU visible but {missing} cannot be loaded "
-                       "(the CUDA build of torch needs its nvidia libraries, or mount the "
-                       "host CUDA libs)")
+    try:
+        # the only question worth asking: can torch run a cuBLAS op on this GPU. The
+        # loader paths cannot answer it — a wheel's own libcublas is reached by torch's
+        # rpath, which ctypes does not search — so a driver and a library that are both
+        # there used to be called broken, and the job ran on the CPU for an hour.
+        torch.nn.functional.linear(torch.zeros(2, 2, device="cuda"),
+                                   torch.zeros(2, 2, device="cuda"))
+    except Exception as e:
+        missing = cuda_libs_ok()
+        hint = (f" {missing} cannot be loaded (the CUDA build of torch needs its nvidia "
+                "libraries, or mount the host CUDA libs)") if missing else ""
+        return False, f"torch cannot use the GPU: {e}{hint}"
     return True, ""
 
 

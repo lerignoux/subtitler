@@ -77,9 +77,12 @@ RUN if [ "$WITH_FFMPEG" = "1" ] && [ ! -f app/vendor/ffmpeg/core/dist/esm/ffmpeg
       ./tools/fetch_wasm.sh; \
     fi
 
-# a venv install does not add torch's CUDA libraries to the loader path; the cublas
-# directory, not the torch one, because this image's torch is CUDA 12
-ENV LD_LIBRARY_PATH=/app/.venv/lib/python3.12/site-packages/nvidia/cublas/lib
+# torch's CUDA build ships the nvidia libraries itself, inside the wheel it installs
+# into; the loader only sees them if the directory is on its path. Both layouts in one
+# line: the manylinux `nvidia/` tree, and the .so files a torch/lib wheel carries.
+# /usr/local/cuda/lib64 is the host's own CUDA toolkit, bind mounted by the compose
+# file (see README: a GPU without a cuBLAS runs the STT on the CPU).
+ENV LD_LIBRARY_PATH=/app/.venv/lib64/python3.12/site-packages/nvidia/cublas/lib:/app/.venv/lib/python3.12/site-packages/nvidia/cublas/lib:/app/.venv/lib/python3.12/site-packages/torch/lib:/usr/local/cuda/lib64
 ENV HF_HOME=/app/models \
     SUBTITLER_JOBS_DIR=/app/jobs
 

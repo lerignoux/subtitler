@@ -69,7 +69,10 @@ def test_one_part_is_cut_at_a_time_and_the_clock_is_put_back(two_minutes_of_quie
     assert starts[2] == pytest.approx(30.0) and starts[4] == pytest.approx(60.0), starts
     assert not list(two_minutes_of_quiet_gaps.parent.glob("*.part*.wav")), "parts cleaned up"
     assert tr.duration > 60, "the recording's length, not the part's"
-    assert told[:2] == [1.0, 30.0], "progress is told in the recording's seconds"
+    # the clock moves when a part starts, not only after it ends: on a 2 h movie the
+    # first part is minutes long and a bar that waits for it looks like a stuck job
+    assert told[:4] == [0.0, 1.0, 30.0, 30.0], "progress is told in the recording's seconds"
+    assert told[-1] == pytest.approx(90.0, abs=1.0), "the whole recording, in the end"
 
 
 def test_the_gpu_only_ever_sees_one_part_at_a_time(monkeypatch, two_minutes_of_quiet_gaps):

@@ -90,25 +90,44 @@ def test_detect_device_uses_cuda_only_when_cuda_status_agrees(monkeypatch):
     assert detect_device() == "cuda"
 
 
-def _fake_torch(monkeypatch, available: bool):
-    """torch.cuda.is_available() is the only GPU question the config asks now: there is
-    no ctranslate2 to keep in step with the driver any more."""
-    fake = types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: available))
+def _fake_torch(monkeypatch, *, available=True, cublas_ok=True, missing=""):
+    """A torch small enough to import in a test: `is_available` for the driver, and a
+    `linear` on cuda tensors for cuBLAS. The loader's path is not what matters here:
+    a wheel's own libcublas is reached by torch's rpath, which ctypes does not search."""
+    def zeros(*a, **kw):
+        if not cublas_ok:
+            raise RuntimeError("libcublas.so.12: cannot open shared object file")
+        return None
+
+    def linear(*a, **kw):
+        return None
+
+    fake = types.SimpleNamespace(
+        cuda=types.SimpleNamespace(is_available=lambda: available),
+        zeros=zeros,
+        nn=types.SimpleNamespace(functional=types.SimpleNamespace(linear=linear)),
+    )
     monkeypatch.setitem(sys.modules, "torch", fake)
+    monkeypatch.setattr("subtitler.config.cuda_libs_ok", lambda: missing)
 
 
 def test_cuda_status_needs_both_the_driver_and_cublas(monkeypatch):
-    _fake_torch(monkeypatch, available=True)
-    monkeypatch.setattr("subtitler.config.cuda_libs_ok", lambda: "libcublas.so.12")
+    _fake_torch(monkeypatch, available=True, cublas_ok=False, missing="libcublas.so.12")
 
     ok, reason = cuda_status()
     assert ok is False
-    assert "libcublas.so.12" in reason and "torch" in reason
+    assert "libcublas.so.12" in reason and "cannot use the GPU" in reason
 
 
 def test_cuda_status_ok_when_a_gpu_and_libs_are_there(monkeypatch):
     _fake_torch(monkeypatch, available=True)
-    monkeypatch.setattr("subtitler.config.cuda_libs_ok", lambda: "")
+    assert cuda_status() == (True, "")
+
+
+def test_a_wheel_libcublas_the_loader_cannot_see_is_still_a_gpu(monkeypatch):
+    """The 2026-12 bug this replaced: ctypes could not find libcublas, so the app said
+    cpu and a full movie ran on the CPU for an hour while the GPU sat idle."""
+    _fake_torch(monkeypatch, available=True, missing="libcublas.so.12")
     assert cuda_status() == (True, "")
 
 

@@ -483,6 +483,11 @@ def transcribe_in_parts(audio: Path, total: float, cuts: list[float], engine,
     for n in range(len(bounds) - 1):
         start, end = bounds[n], bounds[n + 1]
         part = part_path(audio, n)
+        # say so before the part starts, not only when it is over: a 30 minute part of
+        # a 2 h movie is minutes of silence at 0%, which is how a full-length job looked
+        # stuck (2026-12-17)
+        if progress:
+            progress(start, total)
         slice_audio(audio, start, end, part)
         try:
             def at(done: float, _total: float, start=start) -> None:

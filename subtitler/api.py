@@ -24,6 +24,7 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import __version__
 from .config import (AUDIO_LANGS, BACKEND_URL, INPUT_DIRS, MAX_UPLOAD_BYTES,
                      SUB_LANGS,
                      cuda_status, detect_device, font_for, stt_model, stt_models)
@@ -56,7 +57,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="subtitler", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="subtitler", version=__version__, lifespan=lifespan)
 
 JOBS: dict[str, dict] = {}
 JOBS_DIR = Path(os.environ.get("SUBTITLER_JOBS_DIR", ROOT / "jobs"))
@@ -66,7 +67,8 @@ JOBS_DIR = Path(os.environ.get("SUBTITLER_JOBS_DIR", ROOT / "jobs"))
 def health():
     dev = detect_device()
     gpu_ok, gpu_reason = cuda_status()
-    return {"ok": True, "device": dev, "ffmpeg": {"ok": ffmpeg_ok, "error": ffmpeg_error},
+    return {"ok": True, "version": __version__, "device": dev,
+            "ffmpeg": {"ok": ffmpeg_ok, "error": ffmpeg_error},
             "cuda": {"ok": gpu_ok, "reason": gpu_reason},
             "models": [m["model"] for m in stt_models()],
             "stt_models": stt_models(),

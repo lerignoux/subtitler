@@ -1,3 +1,5 @@
+from importlib.metadata import version
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -37,6 +39,10 @@ def upload(client, name="movie.mkv", **data):
 def test_health_reports_device_models_and_wasm(client):
     body = client.get("/api/health").json()
     assert body["ok"] is True
+    # the answer to "is this container the code I am looking at": the banner prints the
+    # same number, and curl is how an agent asks without a shell
+    assert body["version"] == version("subtitler")
+    assert body["source"].endswith("/subtitler")
     assert body["device"] in ("cpu", "cuda"), "a device, not a device/compute_type pair"
     assert "cohere-transcribe-2.0" in body["models"]
     # the picker has to say which engine loads what, and preselect the same thing

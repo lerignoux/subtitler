@@ -84,6 +84,49 @@ def test_the_dependency_set_is_one_file_and_a_gpu_is_not_optional():
     assert "requirements-translate.txt" not in DOCKERFILE
 
 
+def test_the_version_is_written_once_and_read_from_the_package():
+    """The banner and /api/health answer `is this container stale?`, so the number they
+    print must be the one pip installed, not a constant in a module that can outlive the
+    image it was copied into."""
+    import subtitler
+
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    assert subtitler.__version__ == pyproject["version"]
+    assert "importlib.metadata" in (ROOT / "subtitler/__init__.py").read_text()
+    api_src = (ROOT / "subtitler/api.py").read_text()
+    assert "version=\"0" not in api_src and f'"{pyproject["version"]}"' not in api_src, \
+        "api.py reads it from the package, it does not write it"""
+
+
+def test_the_service_dependencies_are_pinned_the_same_way_in_both_files():
+    """Two install paths, one promise: `pip install -e .` reads pyproject.toml, the image
+    reads requirements.txt. The web-service lines are written in both on purpose (one
+    file cannot carry the torch pair), so what is shared must be identical: the suite
+    runs against pyproject's numbers and the container against requirements', and a
+    fastapi that differs between them is a bug that only shows in production."""
+    reqs = {}
+    for line in (ROOT / "requirements.txt").read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or line.startswith("-"):
+            continue
+        name, spec = re.match(r"([A-Za-z0-9_.-]+)(.*)", line).groups()
+        reqs[name] = spec
+    for dep in tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["dependencies"]:
+        name, spec = re.match(r"([A-Za-z0-9_.-]+)(.*)", dep).groups()
+        assert name in reqs, f"{dep} is a dependency the image would not install"
+        assert reqs[name] == spec, f"requirements.txt has {name}{reqs[name]}, pyproject has {dep}"
+
+
+def test_the_package_does_not_promise_a_torch_pair_it_cannot_install():
+    """The torch pair stays out of pyproject on purpose: the image installs it from one
+    PyTorch index (TORCH_INDEX) so the two CUDA lines agree, and `pip install -e .` on
+    a machine that has no index set would take whatever PyPI offers and break the
+    aligner. The pyproject comment says so in prose; this keeps it true."""
+    deps = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["dependencies"]
+    assert not [d for d in deps if d.split("[")[0] in {"torch", "torchaudio", "transformers"}], \
+        "the STT engine belongs to requirements.txt, where the pins can name an index"
+
+
 def test_the_test_deps_are_a_build_arg_not_a_requirements_file():
     """DEBUG=1 puts pytest, httpx and pyyaml in the image so the suite runs inside it
     (podman compose exec subtitler python -m pytest tests). pyyaml is not optional:

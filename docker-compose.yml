@@ -16,9 +16,9 @@ services:
       - SUBTITLER_INPUT_DIRS=/root/downloads
     volumes:
       - ${SUBTITLER_HF_MODELS_DIR:-~/models/subtitler}/hf:/app/models
-      # at the package dir, which is where mt.py looks: an env-named volume would be
+      # at the package dir, which is where gguf.py looks: an env-named volume would be
       # interpolated from this service's own environment and remount something else
-      - ${SUBTITLER_MT_MODELS_DIR:-~/models/subtitler/hy-mt3}:/app/subtitler/models/hy-mt3:ro
+      - ${SUBTITLER_GGUF_DIR:-~/models/subtitler/hy-mt3}:/app/subtitler/models/hy-mt3:ro
       - ./jobs:/app/jobs
       # read-write: the CLI inside writes its .srt next to the file it read
       - ${SUBTITLER_DOWNLOADS_DIR:-~/downloads}:/root/downloads
@@ -43,7 +43,7 @@ services:
     ports:
       - "8766:9931"
     volumes:
-      - ${SUBTITLER_MT_MODELS_DIR:-~/models/subtitler/hy-mt3}:/models:ro
+      - ${SUBTITLER_GGUF_DIR:-~/models/subtitler/hy-mt3}:/models:ro
     shm_size: 8gb
     mem_reservation: 24g
     restart: unless-stopped

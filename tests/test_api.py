@@ -17,11 +17,18 @@ def client(tmp_path, monkeypatch):
         out_dir.mkdir(parents=True, exist_ok=True)
         srt = out_dir / f"{src.stem}.srt"
         srt.write_text("1\n00:00:00,500 --> 00:00:02,000\nBonjour le monde\n", encoding="utf-8")
+        # what mux=1 / burn=1 produce: one finished video, named the way the pipeline names it
+        video = None
+        if kwargs.get("mux") or kwargs.get("burn_in"):
+            video = out_dir / f"{src.stem}.subbed.mkv"
+            video.write_bytes(b"mkv")
         return Result(
             source=src, out_dir=out_dir, language="fr", language_probability=0.9,
             subtitle_language="fr", duration=2.0,
             model=kwargs.get("model", "cohere-transcribe-2.0"),
-            device="cpu", files={"srt": srt}, elapsed=1.25,
+            device="cpu", files={"srt": srt},
+            muxed=video if kwargs.get("mux") else None,
+            burned=video if kwargs.get("burn_in") else None, elapsed=1.25,
         )
 
     monkeypatch.setattr(api, "run", fake_run)
@@ -57,6 +64,21 @@ def test_health_reports_device_models_and_wasm(client):
     # is how you tell a stale image from a translation that really did not improve
     assert body["backend_url"] == "http://llama:9931"
     assert isinstance(body["translator_ready"], bool)
+
+
+def test_health_carries_what_subtitler_info_used_to_print(client):
+    """The one report an agent can make without a shell in the container: which GGUFs are
+    on disk, whether the STT engine's deps load, and where the weights live."""
+    body = client.get("/api/health").json()
+    stt = body["stt"]
+    assert isinstance(stt["deps_ok"], bool) and stt["deps"]
+    assert stt["weights"] and stt["chunk_mins"]
+    assert stt["transformers"]
+    assert isinstance(stt["warnings"], list)
+    by_name = {m["name"]: m for m in body["translator_models"]}
+    assert set(by_name) == {"7b", "30b", "30b-iq2"}
+    assert by_name["30b"]["file"].endswith(".gguf")
+    assert isinstance(by_name["30b"]["present"], bool)
     assert body["source"].endswith("/subtitler")
 
 
@@ -99,7 +121,7 @@ def test_upload_over_the_limit_is_refused(client, monkeypatch):
         files={"file": ("huge.mkv", b"x" * 4096, "video/x-matroska")},
         data={"model": "cohere-transcribe-2.0", "formats": "srt"})
     assert res.status_code == 413
-    assert "--server" in res.json()["detail"]
+    assert "path=" in res.json()["detail"], "the answer names the way in that has no upload limit"
     assert not api.JOBS, "a refused upload must not leave a job behind"
 
 
@@ -118,6 +140,24 @@ def test_job_completes_and_files_download(client):
     assert job["progress"] == 100.0
     assert job["result"]["subtitle_language"] == "fr"
     assert "Bonjour le monde" in client.get(job["download"]["srt"]).text
+
+
+def test_mux_and_burn_answer_with_the_video_they_produced(client):
+    """`mux=1` / `burn=1` are how a client that only posted a `path=` gets a finished
+    file back: it has no copy of the video to write the track into itself."""
+    for field, kind in (("mux", "muxed"), ("burn", "burned")):
+        job_id = upload(client, **{field: "1"}).json()["job_id"]
+        job = client.get(f"/api/jobs/{job_id}").json()
+        assert job["download"][kind].endswith(f"/file/{kind}"), f"{field}=1 has no download"
+        assert client.get(job["download"][kind]).content == b"mkv"
+        assert job["result"][kind], "the result names the file it wrote"
+
+
+def test_a_job_that_neither_muxes_nor_burns_offers_no_video(client):
+    job_id = upload(client, formats="srt").json()["job_id"]
+    job = client.get(f"/api/jobs/{job_id}").json()
+    assert set(job["download"]) == {"srt"}
+    assert job["result"]["muxed"] is None and job["result"]["burned"] is None
 
 
 def test_upload_is_kept_in_the_job_directory(client):

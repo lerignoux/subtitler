@@ -1,10 +1,9 @@
-"""The Hy-MT3 translator models: which file to get, and how to serve it.
+"""The Hy-MT3 translator GGUFs: which file, where it comes from, what it costs.
 
 The pipeline reaches the translator over HTTP (`BACKEND_URL`), so a bigger model is a
-bigger GGUF, not a bigger install: its weights never enter this process.
-
-`subtitler mt list` shows what exists; `subtitler mt get 30b` downloads it;
-`subtitler mt serve 30b` starts llama-server with the flags a CPU-only box needs.
+bigger GGUF, not a bigger install: its weights never enter this process. Nothing here
+starts llama-server: the `llama` service in docker-compose.yml is what runs it, and
+this is only the catalogue `tools/get-model.sh` and `/api/health` read.
 """
 
 from __future__ import annotations
@@ -51,12 +50,6 @@ MODELS: dict[str, Gguf] = {
 MODELS_DIR = str(Path(__file__).resolve().parent.parent / "models" / "hy-mt3")
 DEFAULT_MODELS_DIR = Path(MODELS_DIR)
 
-LLAMA_SERVER = os.environ.get("SUBTITLER_LLAMA_SERVER", "llama-server")
-
-# Hy-MT3's card: 8192 tokens, far above the cues we send
-CTX = int(os.environ.get("SUBTITLER_MT_CTX", 8192))
-
-
 def get(name: str) -> Gguf:
     """Look a model up by name, listing the choices when it is not one."""
     try:
@@ -68,7 +61,7 @@ def get(name: str) -> Gguf:
 
 
 def models_dir() -> Path:
-    return Path(os.environ.get("SUBTITLER_MT_MODELS_DIR") or MODELS_DIR)
+    return Path(os.environ.get("SUBTITLER_GGUF_DIR") or MODELS_DIR)
 
 
 def path(name: str) -> Path:
@@ -93,30 +86,18 @@ def download(name: str, dest: Path | None = None) -> list[str]:
     ]
 
 
-def serve(name: str, port: int = 9931, threads: int = 0, gpu: bool = False) -> list[str]:
-    """The llama-server command for one model.
-
-    `-ngl 0` keeps every layer on the CPU: this box has no GPU visible to the
-    container, and a GPU that is not there is a startup error, not a fallback.
-    `--jinja` is what renders Hy-MT3's chat template, which the pipeline's prompt
-    assumes (see subtitler/translate.py).
-    """
-    threads = threads or os.cpu_count() or 4
-    return [
-        LLAMA_SERVER,
-        "-m", str(path(name)),
-        "--jinja",
-        "-ngl", "999" if gpu else "0",
-        "-c", str(CTX),
-        "-np", "2",                    # the pipeline asks for one cue at a time; two is enough
-        "--host", "127.0.0.1",
-        "--port", str(port),
-        "-t", str(threads),
-        "--threads-batch", str(threads),
-    ]
-
-
 def summary(name: str) -> str:
     m = get(name)
     state = "on disk" if present(name) else "not downloaded"
     return (f"{name:<8} {m.gb:>5.1f}GB  {m.ram:<6} {state:<14} {m.note}")
+
+
+def catalog() -> list[dict]:
+    """The GGUFs, and which of them the llama service could be told to run.
+
+    `/api/health` answers this so a client with no shell can ask the same question
+    `subtitler info` answered: is the model the compose file names actually on disk.
+    """
+    return [{"name": m.name, "file": m.file, "gb": m.gb, "ram": m.ram,
+             "note": m.note, "present": path(m.name).is_file()}
+            for m in MODELS.values()]

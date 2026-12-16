@@ -25,12 +25,18 @@ done
 curl -fsS "$URL/api/health" | python3 -c '
 import json, sys
 h = json.load(sys.stdin)
-print("device:", h["device"], "| wasm:", h["wasm"], "| fonts:", h["fonts"])
+print("version:", h["version"], "| device:", h["device"], "| wasm:", h["wasm"], "| fonts:", h["fonts"])
 if not h["ffmpeg"]["ok"]:
     sys.exit("ffmpeg broken in the image: " + h["ffmpeg"]["error"])
 cuda = h.get("cuda", {"ok": True, "reason": ""})
 if not cuda["ok"]:
     print("  cuda off:", cuda["reason"])
+stt = h["stt"]
+print("  stt:", stt["deps"], "| chunks:", stt["chunk_mins"], "min | weights:", stt["weights"])
+for w in stt["warnings"]:
+    print("  warning:", w)
+for m in h["translator_models"]:
+    print("  gguf:", m["name"], m["gb"], "GB", "on disk" if m["present"] else "not downloaded")
 '
 
 echo "==> static assets"
@@ -43,8 +49,12 @@ for path in / /app.js /ffmpeg-ops.js /ffmpeg-client.js /style.css \
   [ "$code" = 200 ] || exit 1
 done
 
-echo "==> the stt stack as the container sees it"
-$COMPOSE exec -T subtitler python3 -m subtitler.cli info | grep -E "device:|stt models:|stt deps:|audio chunks:"
+echo "==> the translator the container can see"
+curl -fsS "$URL/api/health" | python3 -c '
+import json, sys
+h = json.load(sys.stdin)
+print(" ", h["translator"], "at", h["backend_url"], "ready:", h["translator_ready"])
+'
 
 echo "==> font endpoint"
 code=$(curl -fsS -o /dev/null -w '%{http_code}' "$URL/api/font?lang=zh")

@@ -68,7 +68,7 @@ COPY tools/ ./tools/
 # --no-deps: requirements.txt is installed already. The import is the one check a
 # requirements file cannot make for itself.
 RUN --mount=type=cache,target=/root/.cache/uv uv pip install --no-deps -e . && \
-    python -c "import subtitler.api, subtitler.cli, subtitler.mt, subtitler.pipeline, subtitler.transcribe, subtitler.translate; print('the app imports: every dependency requirements.txt names')"
+    python -c "import subtitler.api, subtitler.gguf, subtitler.pipeline, subtitler.transcribe, subtitler.translate; print('the app imports: every dependency requirements.txt names')"
 
 # the browser fetches ffmpeg.wasm from a CDN at run time; this local copy is only for
 # offline runs. WITH_FFMPEG=0 skips it.
@@ -81,8 +81,6 @@ RUN if [ "$WITH_FFMPEG" = "1" ] && [ ! -f app/vendor/ffmpeg/core/dist/esm/ffmpeg
 # directory, not the torch one, because this image's torch is CUDA 12
 ENV LD_LIBRARY_PATH=/app/.venv/lib/python3.12/site-packages/nvidia/cublas/lib
 ENV HF_HOME=/app/models \
-    SUBTITLER_HOST=0.0.0.0 \
-    SUBTITLER_PORT=80 \
     SUBTITLER_JOBS_DIR=/app/jobs
 
 EXPOSE 80

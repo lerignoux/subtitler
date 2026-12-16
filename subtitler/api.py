@@ -1,11 +1,14 @@
 """FastAPI app: JSON API + static web UI.
 
-The server only does STT + subtitle files. Video output (burn-in, subtitle
-track muxing) happens in the browser with ffmpeg.wasm, see app/ffmpeg-client.js.
-
 The API is also the curl entry point, for a client with no docker socket: post a
 file or a `path=` to /api/transcribe, poll GET /api/jobs/{id}, download
-/api/jobs/{id}/file/srt. The websocket is the browser's convenience; curl never needs it.
+/api/jobs/{id}/file/{srt,vtt,json,muxed,burned}. The websocket is the browser's
+convenience; curl never needs it.
+
+The browser still burns and muxes its own copies with ffmpeg.wasm
+(app/ffmpeg-client.js), which needs no server round trip. `mux=1` / `burn=1` do the
+same job with the server's ffmpeg: that is how a client that only posted a `path=`
+gets a finished video back, since it has no copy to write into.
 """
 
 from __future__ import annotations
@@ -25,12 +28,14 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
-from .config import (AUDIO_LANGS, BACKEND_URL, INPUT_DIRS, MAX_UPLOAD_BYTES,
-                     SUB_LANGS,
+from . import gguf
+from .config import (AUDIO_LANGS, BACKEND_URL, CHUNK_MINS, INPUT_DIRS,
+                     MAX_UPLOAD_BYTES, SUB_LANGS,
                      cuda_status, detect_device, font_for, stt_model, stt_models)
 from .media import check_tools
 from .pipeline import run
-from .transcribe import default_model
+from .transcribe import (cohere_ready, default_model, stt_backend_status,
+                         transformers_version, weights_dir)
 from .translate import backend as translator_url
 from .translate import model_id as translator_id
 from .translate import ready as translator_ready
@@ -39,8 +44,6 @@ ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "app"
 WASM_CORE = STATIC / "vendor/ffmpeg/core/dist/esm/ffmpeg-core.wasm"
 
-DEFAULT_HOST = os.environ.get("SUBTITLER_HOST", "127.0.0.1")
-DEFAULT_PORT = int(os.environ.get("SUBTITLER_PORT", "8765"))
 
 # checked once at import: a broken ffmpeg shows up in /api/health instead of as a job error
 ffmpeg_ok, ffmpeg_error = check_tools()
@@ -61,12 +64,21 @@ app = FastAPI(title="subtitler", version=__version__, lifespan=lifespan)
 
 JOBS: dict[str, dict] = {}
 JOBS_DIR = Path(os.environ.get("SUBTITLER_JOBS_DIR", ROOT / "jobs"))
+# the two video outputs a job can produce, named the way `download` names them
+VIDEO_KINDS = ("muxed", "burned")
 
 
 @app.get("/api/health")
 def health():
     dev = detect_device()
     gpu_ok, gpu_reason = cuda_status()
+    stt_ok, stt_why = stt_backend_status()
+    warnings = [] if gpu_ok else [f"gpu: {gpu_reason}"]
+    if not cohere_ready():
+        warnings.append(
+            f"no cohere_asr_v2 in transformers {transformers_version()}: the cohere "
+            "engines are listed but cannot run (5.27 has the model type; this image "
+            "has an older transformers, or one that cannot be imported)")
     return {"ok": True, "version": __version__, "device": dev,
             "ffmpeg": {"ok": ffmpeg_ok, "error": ffmpeg_error},
             "cuda": {"ok": gpu_ok, "reason": gpu_reason},
@@ -74,9 +86,15 @@ def health():
             "stt_models": stt_models(),
             "default_model": default_model(), "audio_languages": AUDIO_LANGS,
             "subtitle_languages": SUB_LANGS,
+            # the STT engine's own health: `subtitler info` used to be the only way to
+            # see these, and an agent has no shell in the container to run it
+            "stt": {"deps_ok": stt_ok, "deps": stt_why, "warnings": warnings,
+                    "weights": weights_dir(), "chunk_mins": CHUNK_MINS,
+                    "transformers": transformers_version()},
             "translator": translator_id(),
             "backend_url": translator_url(),
             "translator_ready": translator_ready(),
+            "translator_models": gguf.catalog(),
             "source": str(Path(__file__).resolve().parent),
             "wasm": WASM_CORE.exists(),
             "max_upload": MAX_UPLOAD_BYTES,
@@ -95,6 +113,8 @@ def transcribe_endpoint(
     backend_url: str = Form(""),
     mt_context: int = Form(0),
     mt_glossary: str = Form(""),
+    mux: bool = Form(False),
+    burn: bool = Form(False),
 ):
     """Start a job and answer with its id: curl all the way down.
 
@@ -104,6 +124,10 @@ def transcribe_endpoint(
     processes a 40 GB recording: put the file where the container can see it, and post
     the path. `backend_url` is the one place a run asks for a translator somewhere
     other than BACKEND_URL; the mt_* fields are the CLI's --mt-* flags.
+
+    `mux=1` adds the subtitle track to a copy of the video (no re-encode), `burn=1`
+    bakes the cues into the picture: both need a video input, and both answer in the
+    job's `download` map as `muxed` / `burned`.
     """
     if not ffmpeg_ok:
         raise HTTPException(503, f"ffmpeg toolchain unusable: {ffmpeg_error}")
@@ -133,9 +157,7 @@ def transcribe_endpoint(
                         413,
                         f"upload over {MAX_UPLOAD_BYTES // 1024 ** 2} MB: put the file in "
                         f"{JOBS_DIR} (or an input dir the container mounts) and post it as "
-                        "path=, or run `subtitler <file> --server "
-                        f"http://{DEFAULT_HOST}:{DEFAULT_PORT}`, which extracts the audio "
-                        "locally and uploads only that",
+                        "path=, then poll the job: the server reads the file where it is",
                     )
                 f.write(chunk)
 
@@ -146,7 +168,8 @@ def transcribe_endpoint(
         [x.strip() for x in formats.split(",") if x.strip()],
         {"backend_url": backend_url or None,
          "translate_context": mt_context or None,
-         "translate_glossary": _on_server(mt_glossary) if mt_glossary else None},
+         "translate_glossary": _on_server(mt_glossary) if mt_glossary else None,
+         "mux": mux, "burn_in": burn},
     )
     return {"job_id": job_id}
 
@@ -211,6 +234,11 @@ def _snapshot(job_id: str) -> dict:
             fmt: f"/api/jobs/{job_id}/file/{fmt}"
             for fmt in ("srt", "vtt", "json") if fmt in entry["result"]["files"]
         }
+        # the finished video a mux=1 / burn=1 run produced, when it produced one
+        out["download"].update({
+            kind: f"/api/jobs/{job_id}/file/{kind}"
+            for kind in VIDEO_KINDS if entry["result"].get(kind)
+        })
     return out
 
 
@@ -261,7 +289,10 @@ async def job_ws(websocket: WebSocket, job_id: str) -> None:
 @app.get("/api/jobs/{job_id}/file/{kind}")
 def job_file(job_id: str, kind: str):
     entry = JOBS.get(job_id)
-    path = ((entry or {}).get("result") or {}).get("files", {}).get(kind)
+    result = (entry or {}).get("result") or {}
+    path = result.get("files", {}).get(kind)
+    if not path and kind in VIDEO_KINDS:
+        path = result.get(kind)
     if not path or not Path(path).exists():
         raise HTTPException(404, f"no {kind} file for job {job_id}")
     return FileResponse(path, filename=Path(path).name)
@@ -279,10 +310,3 @@ def font(lang: str = "en"):
 app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
 
 
-def run_server(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, jobs_dir: str = "jobs") -> None:
-    import uvicorn
-
-    global JOBS_DIR
-    JOBS_DIR = Path(jobs_dir).resolve()
-    JOBS_DIR.mkdir(parents=True, exist_ok=True)
-    uvicorn.run(app, host=host, port=port)

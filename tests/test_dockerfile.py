@@ -290,11 +290,11 @@ def test_the_served_model_and_its_address_are_variables():
     file."""
     compose = (ROOT / "docker-compose.yml").read_text()
     assert "${LLAMA_MODEL:-Hy-MT3-30B-A3B-Q4_K_M.gguf}" in compose
-    # the GGUF compose loads by default is one `subtitler mt get` can download: the
-    # names in mt.py are the only names that work here
-    from subtitler import mt
+    # the GGUF compose loads by default is one `tools/get-model.sh NAME` can download:
+    # the names in gguf.py are the only names that work here
+    from subtitler import gguf
     default = compose.split("LLAMA_MODEL:-")[1].split("}")[0]
-    assert default in {m.file for m in mt.MODELS.values()}, f"{default} is not a name mt.get(30b) writes"
+    assert default in {m.file for m in gguf.MODELS.values()}, f"{default} is not a name get-model.sh knows"
     assert "BACKEND_URL=${BACKEND_URL:-}" in compose, \
         "empty keeps the default in config.py: one default, not two"
     assert "MT_BACKEND" not in compose, \
@@ -308,12 +308,12 @@ def test_the_weights_dir_is_a_variable_in_every_chain():
     and never another machine's home either."""
     base = (ROOT / "docker-compose.yml").read_text()
     assert "${SUBTITLER_HF_MODELS_DIR:-~/models/subtitler}/hf:/app/models" in base
-    assert "${SUBTITLER_MT_MODELS_DIR:-~/models/subtitler/hy-mt3}:/app/subtitler/models/hy-mt3:ro" in base
+    assert "${SUBTITLER_GGUF_DIR:-~/models/subtitler/hy-mt3}:/app/subtitler/models/hy-mt3:ro" in base
     assert "${SUBTITLER_DOWNLOADS_DIR:-~/downloads}:/root/downloads" in base, \
         "the downloads dir is a host path too, and the container side is /root " \
         "because compose leaves ~ alone on the right-hand side of a mount"
     tpl = (ROOT / ".env.tpl").read_text()
-    for var in ("SUBTITLER_HF_MODELS_DIR", "SUBTITLER_MT_MODELS_DIR",
+    for var in ("SUBTITLER_HF_MODELS_DIR", "SUBTITLER_GGUF_DIR",
                 "SUBTITLER_DOWNLOADS_DIR", "LLAMA_MODEL",
                 "BACKEND_URL"):
         assert var in tpl, f"{var} must be spelled out somewhere to copy from"
@@ -326,7 +326,7 @@ def test_the_weights_dir_is_a_variable_in_every_chain():
         "a host path in a committed compose file is how the next machine stops working"
     # an uncommented absolute path would be some other machine's home
     uncommented = [ln for ln in tpl.splitlines()
-                   if re.match(r"\s*SUBTITLER_(HF|MT)_MODELS_DIR=", ln)]
+                   if re.match(r"\s*SUBTITLER_(HF_MODELS_DIR|GGUF_DIR)=", ln)]
     assert not uncommented, f"{uncommented} hardcodes one machine's home"
 
 
@@ -367,14 +367,14 @@ def test_no_volume_is_interpolated_from_the_service_environment():
     volumes = "\n".join(app["volumes"])
     overlap = {v for v in re.findall(r"\$\{?(\w+)", volumes) if v in env_keys}
     assert not overlap, f"{overlap} would be replaced by the container path"
-    # mt.py's default is package-relative: wherever the image puts the package is
+    # gguf.py's default is package-relative: wherever the image puts the package is
     # where the GGUFs have to be, so hardcoding a mount path here breaks an image
     # that "has" the weights but reports none of them.
     workdir = [ln.split()[-1] for ln in DOCKERFILE.splitlines() if ln.startswith("WORKDIR ")]
     assert workdir, "the image installs the package under a known WORKDIR"
     target = f"{workdir[0]}/models/hy-mt3"
     assert any(v.endswith(f":{target}:ro") for v in app["volumes"]), \
-        f"the GGUFs must mount at {target}, where mt.py looks by default"
+        f"the GGUFs must mount at {target}, where gguf.py looks by default"
 
 
 def test_override_template_leaves_the_runtime_proxy_active():

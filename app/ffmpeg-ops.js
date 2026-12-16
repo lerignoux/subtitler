@@ -77,6 +77,25 @@ export function extractLocally(size, wasmAvailable = true) {
   return Boolean(wasmAvailable) && Number.isFinite(size) && size <= LOCAL_EXTRACT_LIMIT;
 }
 
+/**
+ * Should the server do the video step (mux the track in, burn the captions)?
+ *
+ * ffmpeg.wasm holds the whole input in memory, so a full-length movie dies there — it
+ * writes the file, then Aborted() (2026-12-17: a 2 h film in the browser). The server
+ * has the file already: `mux=1` / `burn=1` on the job ask it, and no video comes back
+ * through the browser at all.
+ */
+export function serverVideo(size, wasmAvailable = true) {
+  return !extractLocally(size, wasmAvailable);
+}
+
+/** The message a browser cannot finish the job with, said in a way that can be acted on. */
+export const TOO_BIG = (fileName, bytes, where) =>
+  `${fileName} is ${(bytes / 1e9).toFixed(1)} GB: too much for a browser, and a full-length `
+  + `movie does not fit in ffmpeg.wasm. The supported way in is the HTTP API: post the file `
+  + `as path=<name> to ${where}/api/transcribe with mux=1 or burn=1, from a folder the `
+  + `container reads (see its /api/health for the mounts).`;
+
 export function extractArgs({ input, output }) {
   return [
     '-i', input, '-vn', '-map', 'a:0?',

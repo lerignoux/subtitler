@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   AUDIO_BITRATE, AUDIO_SAMPLE_RATE, LOCAL_EXTRACT_LIMIT, BURN_STYLE, burnArgs, burnFilter,
   clampProgress, containerOf, embedArgs, extractArgs, extractLocally, isAudioOnly,
-  fontGroup, mimeFor, outputContainer, subtitleCodec,
+  fontGroup, mimeFor, outputContainer, serverVideo, subtitleCodec, TOO_BIG,
 } from '../../app/ffmpeg-ops.js';
 
 test('containerOf reads the extension, defaults to mkv', () => {
@@ -90,6 +90,22 @@ test('extractLocally skips only what wasm cannot handle', () => {
   assert.equal(extractLocally(LOCAL_EXTRACT_LIMIT + 1), false, "too big to hold in wasm memory");
   assert.equal(extractLocally(undefined), false);
   assert.equal(extractLocally(50, false), false, "no wasm core served");
+});
+
+test('serverVideo is the mirror of extractLocally, for what wasm cannot do', () => {
+  // a full-length film: too big for ffmpeg.wasm, so the server's ffmpeg does the mux
+  assert.equal(serverVideo(4 * LOCAL_EXTRACT_LIMIT), true);
+  assert.equal(serverVideo(LOCAL_EXTRACT_LIMIT + 1), true);
+  assert.equal(serverVideo(50 * 1024 * 1024), false, "a clip: the browser still does it");
+  assert.equal(serverVideo(50 * 1024 * 1024, false), true, "no wasm core: the server does it");
+});
+
+test('TOO_BIG says what to do instead of naming a command that is gone', () => {
+  const msg = TOO_BIG('movie.mkv', 4e9, 'http://192.168.2.10:8765');
+  assert.match(msg, /movie\.mkv is 4\.0 GB/);
+  assert.match(msg, /path=<name>/, "the supported way in: the HTTP API");
+  assert.match(msg, /mux=1/, "and the server does the video step");
+  assert.doesNotMatch(msg, /subtitler "movie.mkv" --server/, "there is no host command any more");
 });
 
 test('isAudioOnly knows which inputs have no video to process', () => {

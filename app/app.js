@@ -1,5 +1,5 @@
 import { extractAudio, processVideo } from '/ffmpeg-client.js';
-import { extractLocally, isAudioOnly, LOCAL_EXTRACT_LIMIT } from '/ffmpeg-ops.js';
+import { extractLocally, isAudioOnly, TOO_BIG, LOCAL_EXTRACT_LIMIT } from '/ffmpeg-ops.js';
 
 const $ = (s) => document.querySelector(s);
 let health = null;
@@ -62,24 +62,21 @@ $('#form').addEventListener('submit', async (e) => {
 
   try {
     const maxUpload = health?.max_upload || LOCAL_EXTRACT_LIMIT;
+    if (file.size > maxUpload) throw new Error(TOO_BIG(file.name, file.size, location.origin));
     let upload = file;
-    if (extractLocally(file.size, health?.wasm)) {
+    let wasm = extractLocally(file.size, health?.wasm);
+    if (wasm) {
       $('#jobstatus').textContent = 'extracting audio in your browser (ffmpeg.wasm)…';
       try {
         const audio = await extractAudio(file, { onProgress: (p) => $('#bar').value = Math.round(p * 100) });
         upload = new File([audio], `${file.name.replace(/\.[^.]+$/, '')}.opus`, { type: 'audio/ogg' });
         $('#jobstatus').textContent = `audio extracted: ${(upload.size / 1e6).toFixed(1)} MB`;
       } catch (err) {
-        if (file.size > maxUpload) {
-          throw new Error(`local extraction failed (${err.message}) and ${file.name} is `
-            + `${(file.size / 1e6).toFixed(0)} MB, too large to upload. `
-            + `Run: subtitler "${file.name}" --server ${location.origin} --mux`, { cause: err });
-        }
+        // ffmpeg.wasm holds the whole input: a full-length film writes it, then Aborted().
+        // The server has the file either way, so from here on the server does the video.
+        wasm = false;
         $('#jobstatus').textContent = `local extraction failed (${err.message}), uploading the file as is`;
       }
-    } else if (file.size > maxUpload) {
-      throw new Error(`${file.name} is ${(file.size / 1e6).toFixed(0)} MB, too large for the browser. `
-        + `Run: subtitler "${file.name}" --server ${location.origin} --mux`);
     }
 
     const fd = new FormData();
@@ -88,11 +85,17 @@ $('#form').addEventListener('submit', async (e) => {
     fd.append('language', $('#language').value);
     fd.append('sub_lang', $('#sub_lang').value);
     fd.append('formats', 'srt');
+    const mode = $('#video_output').value;
+    if (!wasm && mode !== 'none') {
+      // mux=1 / burn=1: the same work, with the server's ffmpeg instead of wasm's
+      fd.append(mode === 'burn' ? 'burn' : 'mux', '1');
+    }
 
     const { job_id } = await (await fetch('/api/transcribe', { method: 'POST', body: fd })).json();
     const job = await followJob(job_id);
     render(job);
-    await browserStep(job, file);
+    if (wasm) await browserStep(job, file);
+    else serverStep(job, mode);
   } catch (err) {
     show('#error');
     $('#error').textContent = String(err);
@@ -184,6 +187,22 @@ async function fetchPreview(job) {
   if (!url) return;
   const text = await (await fetch(url)).text();
   $('#preview').textContent = text.split('\n').slice(0, 40).join('\n');
+}
+
+/* ---- video output, done by the server's ffmpeg: mux=1 / burn=1 ---- */
+
+function serverStep(job, mode) {
+  // The job answered with a finished video: the server read the file the browser sent,
+  // so no video comes back through the page at all.
+  const kind = mode === 'burn' ? 'burned' : 'muxed';
+  show('#browser');
+  const url = job.download?.[kind];
+  if (!url) { say(`the job said no ${kind} video: it had nothing to write it into`); return; }
+  const outputs = $('#browser-outputs');
+  outputs.innerHTML = '';
+  outputs.appendChild(link(url, `download ${job.source} (${kind})`, job.source));
+  $('#browser-bar').hidden = true;
+  say(`${kind} by the server's ffmpeg: no video came back through the browser`);
 }
 
 /* ---- video output, done locally with ffmpeg.wasm ---- */

@@ -153,6 +153,28 @@ def test_mux_and_burn_answer_with_the_video_they_produced(client):
         assert job["result"][kind], "the result names the file it wrote"
 
 
+def test_out_dir_is_how_a_path_job_writes_beside_its_input(client, monkeypatch, tmp_path):
+    """The queue task on the host needs the finished video back where the input is, not
+    in a folder of the app's choosing — and `out_dir=` is checked like `path=` is."""
+    where = tmp_path / "in"
+    where.mkdir()
+    monkeypatch.setattr(api, "INPUT_DIRS", [where])
+    (where / "x.mkv").write_bytes(b"v")
+    job_id = client.post("/api/transcribe",
+                         data={"path": str(where / "x.mkv"), "formats": "srt", "mux": "1",
+                               "out_dir": str(where)}).json()["job_id"]
+    job = client.get(f"/api/jobs/{job_id}").json()
+    assert job["result"]["muxed"].startswith(str(where)), "the output stayed in the jobs dir"
+
+
+def test_out_dir_outside_the_roots_is_refused(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(api, "INPUT_DIRS", [tmp_path])
+    res = client.post("/api/transcribe",
+                      data={"path": "/etc/hostname", "out_dir": "/tmp/elsewhere"})
+    assert res.status_code == 400
+    assert "out_dir" in res.json()["detail"] or "path" in res.json()["detail"]
+
+
 def test_a_job_that_neither_muxes_nor_burns_offers_no_video(client):
     job_id = upload(client, formats="srt").json()["job_id"]
     job = client.get(f"/api/jobs/{job_id}").json()

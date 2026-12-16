@@ -9,8 +9,8 @@ then that text written out or burned into the video.
 
 **Engine (ASR engine)**:
 A model that turns audio into timed text. One family today — Cohere Transcribe 2
-(transformers) — listed in sizes, each with what it is good at; `subtitler info`
-prints them and the default. Whisper was the other one, and `-m large-v3` is refused
+(transformers) — listed in sizes, each with what it is good at; `GET /api/health`
+answers them and the default. Whisper was the other one, and `-m large-v3` is refused
 by name, the error listing the sizes there are.
 _Avoid_: backend, STT model, service, recognizer
 
@@ -96,12 +96,12 @@ _Avoid_: translation model, MT, NLLB (that was the one we dropped)
 The chat model that turns a Cue into another language, answered over HTTP by
 llama.cpp at `BACKEND_URL`. Its weights are not this container's problem, so it can
 be much bigger than the GPU the Engine is on.
-_Avoid_: remote translator (that is the CLI talking to another Subtitler),
-in-process translator (there is no such thing any more)
+_Avoid_: remote translator (there is no client that reaches a Subtitler of its
+own any more), in-process translator (there is no such thing any more)
 
 **Model name**:
-The `7b`, `30b`, `30b-iq2` in `subtitler mt serve NAME`: one name for a GGUF, its
-repo and its llama-server flags. Choosing a Translator size is a run-time choice
+The `7b`, `30b`, `30b-iq2` in `tools/get-model.sh NAME`: one name for a GGUF, its
+repo, its size and what serving it costs. Choosing a Translator size is a run-time choice
 (what the endpoint loads), never an import, so the pipeline never changes shape
 when the model does.
 _Avoid_: model path (a path is what a Model name resolves to, not what you type)

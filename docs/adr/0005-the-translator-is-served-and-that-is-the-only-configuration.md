@@ -27,7 +27,8 @@ in-process path is not a fallback, it is a second implementation of one prompt.
   translation step, and `/api/health` says so with `translator_ready` and the address
   it tried.
 - `mt serve` now defaults to 9931 as well, so the host command, the container and the
-  default address all name the same port.
+  default address all name the same port. (The host command is gone as of 2026-12-16: the
+  compose file is the only thing that starts llama.cpp. The port it names is still 9931.)
 - What survives the removal is the useful half: `--mt-context` and `--mt-glossary`
   shape the prompt; which model answers is llama.cpp's business, `LLAMA_MODEL` in
   `.env`.

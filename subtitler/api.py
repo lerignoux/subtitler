@@ -115,6 +115,7 @@ def transcribe_endpoint(
     mt_glossary: str = Form(""),
     mux: bool = Form(False),
     burn: bool = Form(False),
+    out_dir: str = Form(""),
 ):
     """Start a job and answer with its id: curl all the way down.
 
@@ -128,6 +129,11 @@ def transcribe_endpoint(
     `mux=1` adds the subtitle track to a copy of the video (no re-encode), `burn=1`
     bakes the cues into the picture: both need a video input, and both answer in the
     job's `download` map as `muxed` / `burned`.
+
+    `out_dir=` moves the whole output elsewhere: by default a job writes in its own
+    folder under the jobs dir, and `out_dir=` names a folder the container may write
+    in (the same allow-list as `path=`), which is how a `path=` job puts the finished
+    video back beside the one it read.
     """
     if not ffmpeg_ok:
         raise HTTPException(503, f"ffmpeg toolchain unusable: {ffmpeg_error}")
@@ -141,6 +147,7 @@ def transcribe_endpoint(
     job_id = uuid.uuid4().hex[:12]
     job_dir = JOBS_DIR / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
+    where = _server_dir(out_dir) if out_dir else job_dir
 
     if path:
         src = _on_server(path)
@@ -164,7 +171,7 @@ def transcribe_endpoint(
     JOBS[job_id] = {"status": "queued", "progress": 0.0, "message": "queued",
                     "source": src.name, "started": time.time()}
     background.add_task(
-        _execute, job_id, src, job_dir, model, language or "auto", sub_lang or None,
+        _execute, job_id, src, where, model, language or "auto", sub_lang or None,
         [x.strip() for x in formats.split(",") if x.strip()],
         {"backend_url": backend_url or None,
          "translate_context": mt_context or None,
@@ -172,6 +179,29 @@ def transcribe_endpoint(
          "mux": mux, "burn_in": burn},
     )
     return {"job_id": job_id}
+
+
+def _server_dir(raw: str) -> Path:
+    """A folder the job may write in, on the same short list of roots as `path=`.
+
+    Without it a job writes in its own folder under the jobs dir, which on the host is
+    a folder of the app's choosing; `out_dir=` is how a run says "put the finished
+    video back where the input is", and it is checked for the same reason `path=` is:
+    an HTTP client must not get to name anywhere on the filesystem.
+    """
+    p = Path(raw)
+    if not p.is_absolute():
+        p = JOBS_DIR / p
+    p = p.resolve()
+    roots = [JOBS_DIR.resolve()] + [r.resolve() for r in INPUT_DIRS]
+    if not any(p == r or p.is_relative_to(r) for r in roots):
+        raise HTTPException(
+            400,
+            f"out_dir={raw} is not inside {JOBS_DIR} or an input dir "
+            f"({', '.join(str(r) for r in INPUT_DIRS)})",
+        )
+    p.mkdir(parents=True, exist_ok=True)
+    return p
 
 
 def _on_server(raw: str) -> Path:

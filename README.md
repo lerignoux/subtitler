@@ -315,6 +315,7 @@ The browser uses the same routes, over a websocket it opens itself.
 | `model`, `language`, `sub_lang`, `formats` | what to run, what to write |
 | `file=` | upload the media (what the browser does), under `SUBTITLER_MAX_UPLOAD` |
 | `path=` | name a file the server can already read: no upload, no size limit |
+| `out_dir=` | write the job's files in a folder the container may write in, instead of in the job's own folder under the jobs dir |
 | `mux=1` | answer with a copy of the video that carries the subtitle track, no re-encode |
 | `burn=1` | answer with a copy whose pictures have the cues baked in (needs the target script's font) |
 | `backend_url`, `mt_context`, `mt_glossary` | the translator: an address other than `BACKEND_URL`, the cue window, a TSV |

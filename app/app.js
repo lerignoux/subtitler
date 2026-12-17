@@ -120,9 +120,13 @@ function mtPicker(models, dflt) {
     if (title) o.title = title;
     sel.appendChild(o);
   };
-  ask('', dflt ? `${dflt} (the translator's own choice)` : 'translator default',
-    'a job that names no model gets the first one the translator knows');
-  for (const m of models) {
+  // Two options, not one per GGUF in the folder: the model the app picks when a job names
+  // none, and the models that are not it. The default appears once, under its own name,
+  // because two labels for the same model is how a picker lies about what changed.
+  ask('', dflt ? `${dflt} (default)` : 'translator default',
+    dflt ? 'a job that names no model gets this one'
+      : 'the translator has no model to name: its folder is empty');
+  for (const m of models.filter((entry) => entry.model !== dflt)) {
     const size = m.gb ? `${m.gb} GB` : null;
     ask(m.model, m.model + (size ? ` (${size})` : ''),
       [size, m.ram ? `${m.ram} of RAM` : null, m.note,

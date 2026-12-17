@@ -422,7 +422,7 @@ The browser uses the same routes, over a websocket it opens itself.
 | `burn=1` | answer with a copy whose pictures have the cues baked in (needs the target script's font) |
 | `backend_url`, `mt_context`, `mt_glossary` | the translator: an address other than `BACKEND_URL`, the cue window, a TSV |
 | `corrections=…` | the JSON document of find/replace rules that rewrite the transcript; empty means the rules that ship with the image (`GET /api/corrections` returns them) |
-| `mt_model=Hy-MT3-7B-Q4_K_M` | which of the translator's models answers. `GET /api/health` lists the names under `mt_models`; the translator container starts empty and loads the one asked for, so the 5 GB and the 19.5 GB question is a per-job choice. The page has a **translator model** picker for the same field, built from `mt_models` with each one's size |
+| `mt_model=Hy-MT3-7B-Q4_K_M` | which of the translator's models answers. `GET /api/health` lists the names under `mt_models`; the translator container starts empty and loads the one asked for, so the 5 GB and the 19.5 GB question is a per-job choice. Say nothing and you get `Hy-MT3-30B-A3B-Q4_K_M` when that GGUF is in the folder, and the folder's first model when it is not. The page's **translator model** picker is that default plus the models that are not it, each with its size |
 
 A `path` outside the jobs dir or the `SUBTITLER_INPUT_DIRS` mounts is refused, and so is
 a glossary: that is the only thing standing between an HTTP client and your filesystem.

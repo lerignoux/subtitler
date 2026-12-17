@@ -132,7 +132,9 @@ own any more), in-process translator (there is no such thing any more)
 The `7b`, `30b`, `30b-iq2` in `tools/get-model.sh NAME`: one name for a GGUF, its
 repo, its size and what serving it costs. Choosing a Translator size is a run-time
 choice (`mt_model=` on the API, listed by `GET /api/health`), never an import, so the
-pipeline never changes shape when the model does.
+pipeline never changes shape when the model does. A Job that names none gets `30b`'s
+GGUF, named as a file rather than matched by size, and the Router's first model when
+that file is not in the folder.
 _Avoid_: model path (a path is what a Model name resolves to, not what you type)
 
 **Router**:

@@ -36,6 +36,11 @@ from .config import (
 )
 from .transcribe import Segment
 
+#: The translator a job asks for when it asks for none: the 30B this project was built
+#: for. The stem of `gguf.MODELS["30b"]`, which is the file `tools/get-model.sh 30b`
+#: downloads, and the name the router answers to.
+DEFAULT_TRANSLATOR = "Hy-MT3-30B-A3B-Q4_K_M"
+
 _BACKEND = BACKEND_URL
 _BACKEND_NAME = None            # what the translator reports as its own name
 _MODEL = None                   # which model a request names, None = the router chooses
@@ -281,6 +286,20 @@ def _offerings() -> list[dict]:
         return []
 
 
+def preferred_name() -> str:
+    """The model a job gets when it names none: this project's translator, and the
+    folder's first model when that GGUF is not in the folder.
+
+    The one name, not a family: `Hy-MT3-30B-A3B-Q4_K_M` is the GGUF `tools/get-model.sh
+    30b` downloads, and an IQ2 or a Q6 of the same model is a different file with a
+    different answer. If it is not there, the folder's own order decides.
+    """
+    names = model_names()
+    if DEFAULT_TRANSLATOR in names:
+        return DEFAULT_TRANSLATOR
+    return names[0] if names else ""
+
+
 def model_names() -> list:
     """Every name the translator would answer to: what `mt_model=` may name."""
     return [m["model"] for m in _offerings()]
@@ -308,8 +327,8 @@ def unknown_model(name: str) -> str:
 
 
 def backend_name() -> str:
-    """What a request has to name: the model configured for this run, or the one the
-    router offers first.
+    """What a request has to name: the model configured for this run, or the one this
+    project prefers, or the folder's first.
 
     The router's list comes first, not /v1/models: a router answers empty there until a
     model is loaded, and the app loads its model on the first request that names it —
@@ -324,15 +343,7 @@ def backend_name() -> str:
     global _BACKEND_NAME
     if _BACKEND_NAME is not None:
         return _BACKEND_NAME
-    for entry in _router_list():
-        name = entry.get("id", "").rsplit("/")[-1]
-        if name and (_MODEL is None or name == _MODEL):
-            _BACKEND_NAME = name
-            return name
-    try:
-        name = _get(f"{_BACKEND}/v1/models", timeout=5)["data"][0]["id"].rsplit("/")[-1]
-    except Exception:
-        return ""
+    name = _MODEL or preferred_name()
     if name:
         _BACKEND_NAME = name
     return name

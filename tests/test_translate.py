@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+import subtitler.gguf as gguf
 from subtitler import translate
 from subtitler.config import (
     AUDIO_LANGS, MT_CONTEXT_CUES, BACKEND_HINT, SUB_LANGS,
@@ -222,6 +223,50 @@ def test_the_router_tells_us_whether_its_model_is_resident(monkeypatch):
     translate.configure(backend="http://llama:9931")
     translate._BACKEND_NAME = None
     assert translate.loaded() is None
+
+
+def test_the_default_names_this_project_s_translator_whatever_the_folder_orders(monkeypatch):
+    """Two GGUFs, and the 30B is the one worth asking for: the folder's listing is a file
+    listing, not a decision, so the default is named rather than taken from the top."""
+    seven_first = {"data": [{"id": "Hy-MT3-7B-Q4_K_M", "status": {"value": "unloaded"}},
+                            {"id": "Hy-MT3-30B-A3B-Q4_K_M", "status": {"value": "unloaded"}}]}
+    http = RouterHttp("Bonjour", models=seven_first)
+    monkeypatch.setattr(translate, "_urlopen", http.urlopen)
+    translate.configure(backend="http://llama:9931")
+    translate._BACKEND_NAME = None
+    assert translate.model_id() == "Hy-MT3-30B-A3B-Q4_K_M"
+    translate.translate([Segment(0, 1, "Hello")], "en", "fr")
+    assert http.chats()[0][1]["model"] == "Hy-MT3-30B-A3B-Q4_K_M"
+
+
+def test_no_30B_in_the_folder_and_the_folder_s_order_decides(monkeypatch):
+    """The name is a wish, not a requirement: a folder holding only the 7B gets the 7B,
+    and a job that asks for what is not there is answered by `unknown_model`."""
+    only_7b = {"data": [{"id": "Hy-MT3-7B-Q4_K_M", "status": {"value": "unloaded"}}]}
+    http = RouterHttp("Bonjour", models=only_7b)
+    monkeypatch.setattr(translate, "_urlopen", http.urlopen)
+    translate.configure(backend="http://llama:9931")
+    translate._BACKEND_NAME = None
+    assert translate.model_id() == "Hy-MT3-7B-Q4_K_M"
+
+
+def test_another_quantisation_of_the_30B_is_not_the_default(monkeypatch):
+    """`30B` by substring would pick the IQ2 the catalogue also offers, and that is a
+    different file with a different answer: the default is one name, exactly."""
+    iq2 = {"data": [{"id": "Hy-MT3-7B-Q4_K_M", "status": {"value": "unloaded"}},
+                    {"id": "Hy-MT3-30B-A3B-IQ2", "status": {"value": "unloaded"}}]}
+    http = RouterHttp("Bonjour", models=iq2)
+    monkeypatch.setattr(translate, "_urlopen", http.urlopen)
+    translate.configure(backend="http://llama:9931")
+    translate._BACKEND_NAME = None
+    assert translate.model_id() == "Hy-MT3-7B-Q4_K_M"
+
+
+def test_the_default_is_the_GGUF_get_model_sh_30b_downloads():
+    """The default name and the download script's `30b` entry are the same file, and one
+    of them drifting is how a job asks for a GGUF nobody downloaded."""
+    stem = gguf.MODELS["30b"].file.split(".gguf")[0]
+    assert translate.DEFAULT_TRANSLATOR == stem
 
 
 def test_configuring_a_model_names_that_one(monkeypatch):

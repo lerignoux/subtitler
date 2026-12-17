@@ -1,11 +1,9 @@
-import inspect
 import subprocess
 from pathlib import Path
 
 import pytest
 
 import subtitler.pipeline as pipeline
-import subtitler.transcribe as transcribe
 from subtitler.transcribe import Segment, Transcript, model_is_cached
 from subtitler.media import extract_audio, probe
 from tests.conftest import needs_ffmpeg
@@ -24,7 +22,7 @@ def _transcript(language="fr"):
 @pytest.fixture
 def stubs(monkeypatch):
     """Replace STT + translation; ffmpeg and file writing stay real."""
-    calls = {"transcribe": {}, "translate": None}
+    calls = {"transcribe": {}, "translate": None, "_monkeypatch": monkeypatch}
 
     def fake_transcribe(audio, model_size="cohere-transcribe-2.0", language="auto",
                         progress=None, **kwargs):
@@ -42,6 +40,8 @@ def stubs(monkeypatch):
 
     monkeypatch.setattr(pipeline, "transcribe", fake_transcribe)
     monkeypatch.setattr(pipeline.tr_mod, "translate", fake_translate)
+    monkeypatch.setattr(pipeline, "release_stt", lambda: calls.setdefault("release", []))
+    monkeypatch.setattr(pipeline.tr_mod, "unload", lambda: calls.setdefault("unload", []))
     return calls
 
 
@@ -90,12 +90,30 @@ def test_run_same_language_skips_translation(sample_video, tmp_path, stubs):
     assert stubs["translate"] is None
 
 
-def test_the_transcriber_keeps_its_weights_whatever_the_target_is(sample_video, tmp_path, stubs):
-    """Nothing frees the GPU any more: the translator is another process, so there is
-    nothing to make room for and no way to free the transcriber's weights."""
-    assert not hasattr(transcribe, "release")
-    assert "release" not in inspect.getsource(pipeline)
+def test_the_translator_and_the_transcriber_never_hold_the_machine_at_once(
+        sample_video, tmp_path, stubs):
+    """The box has room for one of them: 9 GB of STT weights and 19.5 GB of translator
+    do not coexist (2026-12-17: the transcription died loading cohere with the
+    translator already resident). So the transcriber steps out before the translation
+    starts, and the translator is told to put its model down when it is over."""
+    order = []
+    monkeypatch = stubs.pop("_monkeypatch")
+    monkeypatch.setattr(pipeline, "release_stt", lambda: order.append("release"))
+    monkeypatch.setattr(pipeline.tr_mod, "unload", lambda: order.append("unload"))
+    monkeypatch.setattr(pipeline.tr_mod, "translate",
+                        lambda *a, **kw: order.append("translate") or [])
     pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", sub_lang="zh")
+    assert order == ["release", "translate", "unload"], order
+
+
+def test_the_transcriber_is_not_freed_when_no_translation_is_asked(
+        sample_video, tmp_path, stubs):
+    """A same-language run never needs the room: the weights stay, and the next job of
+    the same video does not pay the load twice."""
+    called = []
+    stubs.pop("_monkeypatch").setattr(pipeline, "release_stt", lambda: called.append("release"))
+    pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", sub_lang="fr")
+    assert called == []
 
 
 def test_run_reports_progress(sample_video, tmp_path, stubs):

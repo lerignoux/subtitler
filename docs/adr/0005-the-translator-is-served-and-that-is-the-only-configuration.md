@@ -30,5 +30,7 @@ in-process path is not a fallback, it is a second implementation of one prompt.
   default address all name the same port. (The host command is gone as of 2026-12-16: the
   compose file is the only thing that starts llama.cpp. The port it names is still 9931.)
 - What survives the removal is the useful half: `--mt-context` and `--mt-glossary`
-  shape the prompt; which model answers is llama.cpp's business, `LLAMA_MODEL` in
-  `.env`.
+  shape the prompt; which model answers is llama.cpp's business — the GGUFs in the
+  folder it mounts, loaded on the first request that names one and unloaded when the
+  translation is over, because the machine has room for that model or the transcriber,
+  not both.

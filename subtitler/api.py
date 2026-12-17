@@ -39,6 +39,7 @@ from .transcribe import (cohere_ready, default_model, stt_backend_status,
                          transformers_version, weights_dir)
 from .translate import backend as translator_url
 from .translate import model_id as translator_id
+from .translate import loaded as translator_loaded
 from .translate import ready as translator_ready
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -98,6 +99,9 @@ def health():
             "translator": translator_id(),
             "backend_url": translator_url(),
             "translator_ready": translator_ready(),
+            # a router answers empty: this says whether its weights are resident, and
+            # None when the server did not tell us (an old llama.cpp without the list)
+            "translator_loaded": translator_loaded(),
             "translator_models": gguf.catalog(),
             "source": str(Path(__file__).resolve().parent),
             "wasm": WASM_CORE.exists(),

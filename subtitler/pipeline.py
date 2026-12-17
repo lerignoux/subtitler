@@ -11,7 +11,7 @@ from . import subtitles as sub_mod
 from . import translate as tr_mod
 from .config import DEFAULT_MODEL
 from .media import extract_audio, mux_subtitles, probe, subtitle_output_ext
-from .transcribe import Transcript, model_is_cached, transcribe
+from .transcribe import Transcript, model_is_cached, release as release_stt, transcribe
 
 
 @dataclass
@@ -91,11 +91,18 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
     segments = tr.segments
 
     def translate(detected: str, target: str) -> list:
-        # the translator is another process: nothing frees the transcriber
         stage(f"translating {detected} -> {target} with {tr_mod.model_id()}")
-        return tr_mod.translate(segments, detected, target)
+        try:
+            return tr_mod.translate(segments, detected, target)
+        finally:
+            # the translation is over: the translator may keep its weights no longer
+            # than the transcription did
+            tr_mod.unload()
 
     if target != detected:
+        # the machine has never had room for the transcriber's 9 GB and the
+        # translator's 19.5 GB at once, so the transcriber steps out first
+        release_stt()
         segments = translate(detected, target)
 
     tr.segments = segments

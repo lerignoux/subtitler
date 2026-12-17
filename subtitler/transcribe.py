@@ -92,6 +92,25 @@ def cohere_ready() -> bool:
     return _COHERE_READY
 
 
+def release() -> None:
+    """Put the loaded STT models down.
+
+    The translator is a separate process holding 19.5 GB, and the transcriber holds
+    9 GB of its own: the machine has never been able to run both at once, so the job
+    hands its memory back before the translation starts. The next transcription pays
+    the load again, which is the cheaper half of the trade.
+    """
+    _COHERE_CACHE.clear()
+    import gc
+    gc.collect()
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
 def default_model() -> str:
     """What the UI preselects and what `--model` uses when told nothing. There is one
     engine now, so it is the first name in config.STT_MODELS, by design the one that

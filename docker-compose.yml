@@ -1,5 +1,5 @@
 #   docker compose up -d
-#   docker compose logs -f llama      # first start loads 19.5 GB, wait for "listening on"
+#   docker compose logs -f llama      # the router starts empty; a request loads the model
 #   docker compose exec subtitler subtitler info
 services:
   subtitler:
@@ -26,9 +26,16 @@ services:
 
   llama:
     image: ghcr.io/ggml-org/llama.cpp:server   # needs a build that knows hy_v3
+    # router mode: no `-m`, so nothing is read at start. The 19.5 GB of the translator
+    # was resident while the app was loading 9 GB of STT weights, and on this box that
+    # is what ran the machine out of memory (2026-12-17): the transcription died before
+    # it started. A request naming the model loads it, and the app asks for
+    # POST /models/unload when the translation is over.
     command:
-      - -m
-      - /models/${LLAMA_MODEL:-Hy-MT3-30B-A3B-Q4_K_M.gguf}
+      - --models-dir
+      - /models
+      - --models-max
+      - "1"
       - --jinja
       - -c
       - "8192"
@@ -45,5 +52,4 @@ services:
     volumes:
       - ${SUBTITLER_GGUF_DIR:-~/models/subtitler/hy-mt3}:/models:ro
     shm_size: 8gb
-    mem_reservation: 24g
     restart: unless-stopped

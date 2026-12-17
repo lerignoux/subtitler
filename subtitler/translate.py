@@ -74,6 +74,37 @@ def model_id() -> str:
     return backend_name()
 
 
+def unload() -> bool:
+    """Ask the translator server to put its model down: the 19.5 GB is worth more
+    free than kept, and the next request loads it again (the server runs in router
+    mode, where a named model is loaded on demand and `POST /models/unload` drops it).
+
+    Returns whether the server understood, because an older llama.cpp without the
+    router endpoints 404s and the translation has still finished by then.
+    """
+    try:
+        _post(f"{_BACKEND}/models/unload", {"model": backend_name()}, timeout=30)
+        return True
+    except Exception:
+        return False
+
+
+def loaded() -> bool | None:
+    """Is a model resident in the translator right now? None when the server did not
+    say: an answer of True/False comes from the router's own model list, which is also
+    how /api/health tells "the translator is up" from "the translator is loaded"."""
+    try:
+        models = _get(f"{_BACKEND}/models", timeout=5).get("data", [])
+    except Exception:
+        return None
+    want = backend_name()
+    for m in models:
+        if m.get("id", "").rsplit("/")[-1] == want:
+            value = (m.get("meta", {}).get("status") or {}).get("value")
+            return value == "loaded" if value else None
+    return None
+
+
 def ready() -> bool:
     """Can the translator be reached? A translator that is still loading its weights
     answers 503, which is the difference between "the model is bad" and "the model is

@@ -305,17 +305,19 @@ def test_requirements_pin_the_transformers_that_has_the_model_type():
     assert re.search(r"^transformers>=5\.27", req, re.M), req
 
 
-def test_the_served_model_and_its_address_are_variables():
-    """Choosing 7b over 30b is a word in .env, and so is the address of a translator
-    that lives somewhere other than the compose service — not an edit to the compose
-    file."""
+def test_the_translator_starts_empty_and_the_address_is_a_variable():
+    """The translator container must not hold its 19.5 GB while the app loads 9 GB of
+    STT weights — that is how a transcription died of no memory left (2026-12-17) — so
+    it runs as a router: it is up at start, and the model arrives on the first request
+    naming it. Which GGUF is decided by the folder it is mounted from, and where it
+    answers is a word in .env, not an edit to the compose file."""
     compose = (ROOT / "docker-compose.yml").read_text()
-    assert "${LLAMA_MODEL:-Hy-MT3-30B-A3B-Q4_K_M.gguf}" in compose
-    # the GGUF compose loads by default is one `tools/get-model.sh NAME` can download:
-    # the names in gguf.py are the only names that work here
-    from subtitler import gguf
-    default = compose.split("LLAMA_MODEL:-")[1].split("}")[0]
-    assert default in {m.file for m in gguf.MODELS.values()}, f"{default} is not a name get-model.sh knows"
+    llama = compose[compose.index("llama:"):]
+    assert "--models-dir" in llama and "- /models" in llama, \
+        "the router has to be told where the GGUFs are"
+    assert "\n      - -m\n" not in llama and "--model\n" not in llama, \
+        "`-m` loads the model at start: the whole point is that it does not"
+    assert "--models-max" in llama, "one translator at a time, whatever else is in the dir"
     assert "BACKEND_URL=${BACKEND_URL:-}" in compose, \
         "empty keeps the default in config.py: one default, not two"
     assert "MT_BACKEND" not in compose, \
@@ -335,8 +337,7 @@ def test_the_weights_dir_is_a_variable_in_every_chain():
         "because compose leaves ~ alone on the right-hand side of a mount"
     tpl = (ROOT / ".env.tpl").read_text()
     for var in ("SUBTITLER_HF_MODELS_DIR", "SUBTITLER_GGUF_DIR",
-                "SUBTITLER_DOWNLOADS_DIR", "LLAMA_MODEL",
-                "BACKEND_URL"):
+                "SUBTITLER_DOWNLOADS_DIR", "BACKEND_URL"):
         assert var in tpl, f"{var} must be spelled out somewhere to copy from"
     # .env picks settings, not compose files or compose profiles
     for var in ("COMPOSE_PROFILES", "COMPOSE_FILE", "COMPOSE_PROJECT_NAME"):

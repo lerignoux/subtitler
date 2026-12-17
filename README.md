@@ -106,7 +106,9 @@ curl -s localhost:8765/api/health | grep -E '"version"|translator|gguf' -A3
 ```
 
 The translator container starts as a **router**: it reads no GGUF at start, and the
-first request that names a model loads it (`tools/get-model.sh 30b` puts one in the GGUF
+first request that names a model loads it. It runs on the GPU (`:server-cuda` plus the
+`devices:` line): the CPU build answers at a few tokens a second, which is not a
+translated-movie speed (`tools/get-model.sh 30b` puts one in the GGUF
 folder, and that folder is what says which model answers). When the translation is over
 the app asks for `POST /models/unload`, so the 19.5 GB goes back: the machine has never
 had room for that and the 9 GB of STT weights at once. `BACKEND_URL` in `.env` only

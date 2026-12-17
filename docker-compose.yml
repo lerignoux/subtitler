@@ -25,7 +25,10 @@ services:
     restart: unless-stopped
 
   llama:
-    image: ghcr.io/ggml-org/llama.cpp:server   # needs a build that knows hy_v3
+    # :server is the CPU build. :server-cuda is the one with a CUDA backend, and
+    # without the GPU below this container cannot see one — Hy-MT3 then answers at
+    # ~5 tok/s from RAM, which is what made a translated movie crawl (2026-12-17).
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda   # needs a build that knows hy_v3
     # router mode: no `-m`, so nothing is read at start. The 19.5 GB of the translator
     # was resident while the app was loading 9 GB of STT weights, and on this box that
     # is what ran the machine out of memory (2026-12-17): the transcription died before
@@ -36,6 +39,13 @@ services:
       - /models
       - --models-max
       - "1"
+      # how much of the model goes to the GPU: `auto` lets llama.cpp decide what fits,
+      # and the router passes its arguments to every instance it starts. The 30B Q4 is
+      # 19.5 GB, so on a 12 GB card this is a partial offload: add `-ncmoe N` to keep
+      # the MoE experts of the first N layers in RAM, or run the 8B (5 GB), which fits
+      # whole. `tools/get-model.sh 8b` fetches it.
+      - -ngl
+      - auto
       - --jinja
       - -c
       - "8192"
@@ -49,6 +59,10 @@ services:
       - "9931"
     ports:
       - "8766:9931"
+    # podman reads this as --device nvidia.com/gpu=all; docker wants the
+    # deploy.resources form, and podman-compose ignores that one
+    devices:
+      - nvidia.com/gpu=all
     volumes:
       - ${SUBTITLER_GGUF_DIR:-~/models/subtitler/hy-mt3}:/models:ro
     shm_size: 8gb

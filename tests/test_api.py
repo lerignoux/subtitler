@@ -422,6 +422,10 @@ def test_the_page_states_what_it_is(client):
     assert 'href="https://github.com/lerignoux/subtitler"' in page
     assert "Created with Qwen 3.8 flash" in page
     assert 'title="GPL-3.0 license"' in page
+    # the marks take the footer's colour through currentColor: pasting an icon back from
+    # simpleicons.org brings its own fill (#181717), which is invisible on this page
+    assert page.count('fill="currentColor"') >= 1
+    assert "#181717" not in page
 
 
 def test_the_model_picker_names_the_engine_of_each_model():

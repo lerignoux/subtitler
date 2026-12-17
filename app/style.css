@@ -55,6 +55,7 @@ footer {
   margin-top: 34px; padding-top: 14px; border-top: 1px solid var(--line);
   color: var(--dim); font-size: 12px;
 }
-footer a, footer .license { display: block; }
+footer a, footer .license { display: block; color: inherit; }
+footer a { text-decoration: none; }
 footer a:hover, footer .license:hover { color: var(--fg); }
 footer svg { width: 16px; height: 16px; display: block; }

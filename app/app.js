@@ -2,6 +2,7 @@ import { extractAudio, processVideo } from '/ffmpeg-client.js';
 import { extractLocally, isAudioOnly, TOO_BIG, LOCAL_EXTRACT_LIMIT } from '/ffmpeg-ops.js';
 import { GONE, LOST, POLL_TRIES, CANCELLED, cancel as cancelJob } from '/jobs.js';
 import { stored, edited, remember, forget, rulesIn } from '/corrections.js';
+import { warm as warmFont, cached as cachedFont } from '/fonts.js';
 
 const $ = (s) => document.querySelector(s);
 let health = null;
@@ -160,7 +161,7 @@ $('#form').addEventListener('submit', async (e) => {
 
   setBusy(true);
   hide('#result'); hide('#browser'); hide('#error');
-  show('#bar'); show('#jobstatus');
+  show('#jobstatus');
   $('#bar').value = 0;
   // a running job is the only state in which there is something to stop: the cross is
   // red and clickable here, greyed and disabled the rest of the time
@@ -215,7 +216,8 @@ $('#form').addEventListener('submit', async (e) => {
   } finally {
     running = null;
     setBusy(false);
-    hide('#bar'); hide('#jobstatus');
+    // the bar keeps the height it reached: it is empty when the page has done nothing,
+    // and full when a generation finished. Only the next job empties it again.
     // back to nothing to stop: the cross stays on the page so the control is not a
     // mystery that appears in one layout and not the next
     $('#cancel').disabled = true;
@@ -314,12 +316,11 @@ function followJob(id) {
 function render(job) {
   show('#result');
   const r = job.result;
-  $('#meta').textContent = [
-    `audio language : ${r.language} (${(r.language_probability * 100).toFixed(0)}%)`,
-    `subtitle lang  : ${r.subtitle_language}`,
-    `media duration : ${r.duration.toFixed(1)} s`,
-    `processed in   : ${r.elapsed.toFixed(1)} s (${r.model} on ${r.device})`,
-  ].join('\n');
+  // The page has no result area: what a run was, in the words of the job itself, on the
+  // line that carried its progress and beside the bar that is now full.
+  $('#jobstatus').textContent = `done in ${r.elapsed.toFixed(1)} s `
+    + `(${r.model} on ${r.device}, ${r.language} \u2192 ${r.subtitle_language})`;
+  $('#bar').value = 100;
 
   const dl = $('#downloads');
   dl.innerHTML = '';
@@ -404,7 +405,7 @@ async function browserStep(job, file) {
 
   const srtText = await (await fetch(srtUrl)).text();
   const lang = job.result.subtitle_language;
-  const font = mode === 'burn' ? await loadFont(lang) : null;
+  const font = mode === 'burn' ? await burnFont(lang) : null;
 
   const { blob, container } = await processVideo({
     file, srtText, mode, font,
@@ -419,14 +420,52 @@ async function browserStep(job, file) {
   say(`${label}: done (${(blob.size / 1e6).toFixed(1)} MB)`);
 }
 
-async function loadFont(lang) {
+/* ---- the font a burn into the picture needs ---- */
+
+// Which face, which is the server's answer keyed to the language the subtitles end up
+// in: "subtitles in: same as audio" means the audio's language, and an auto-detected
+// audio language cannot be known before the job runs, so there is nothing to fetch yet.
+function targetLang() {
+  const target = $('#sub_lang').value;
+  const audio = $('#language').value;
+  return target || (audio === 'auto' ? '' : audio);
+}
+
+function burnFont(lang) {
   const family = health?.fonts?.[lang];
   if (!family) throw new Error(`no font installed on the server for ${lang}`);
-  say(`loading font ${family}…`);
-  const res = await fetch(`/api/font?lang=${lang}`);
-  if (!res.ok) throw new Error(`font for ${lang} unavailable`);
-  const fileName = (res.headers.get('content-disposition') || '').match(/filename="?([^"]+)/)?.[1] || 'font.ttf';
-  return { name: fileName, family, bytes: new Uint8Array(await res.arrayBuffer()) };
+  show('#fontrow');
+  $('#font-bar').value = 0;
+  $('#font-status').textContent = cachedFont(lang) ? `${family}: already here` : `${family}: starting`;
+  return warmFont(fetch, lang, family, (got, total) => {
+    if (total) $('#font-bar').value = Math.round(got / total * 100);
+    $('#font-status').textContent =
+      `${family}: ${(got / 1e6).toFixed(1)}${total ? ` / ${(total / 1e6).toFixed(1)}` : ''} MB`;
+  }).then((font) => {
+    $('#font-bar').value = 100;
+    $('#font-status').textContent = `${font.family}: ready to burn with`;
+    return font;
+  });
+}
+
+// The server does the burn of what the browser cannot hold, and there the font is the
+// server's: 20 MB the page will never draw is a 20 MB the page did not need to fetch.
+function browserBurns() {
+  const f = $('#file').files[0];
+  return !f || extractLocally(f.size, health?.wasm);
+}
+
+// Picking the burn is the earliest moment the page knows it wants a font, and picking the
+// target language after that says which font. Either starts the download, and the cache
+// in fonts.js is per language, so asking twice never downloads twice and the burn that
+// follows the transcription finds the bytes already.
+for (const sel of ['#video_output', '#sub_lang', '#language']) {
+  $(sel).addEventListener('change', () => {
+    if ($('#video_output').value !== 'burn' || !browserBurns()) return;
+    const lang = targetLang();
+    if (!lang || !health?.fonts?.[lang]) return;
+    burnFont(lang).catch(() => hide('#fontrow'));
+  });
 }
 
 function say(text) { $('#browser-status').textContent = text; }

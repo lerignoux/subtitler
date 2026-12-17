@@ -322,6 +322,22 @@ the model worked.
 A job that needs no translation gets the `translate` slice back: `stt` then runs 5 - 92%
 so the bar has no hole in it. The bar only ever moves up.
 
+The bar is on the page from the start of the page, not of a job: empty until something
+ran, and keeping the height a finished job reached. There is no result block above it.
+What a run was (`done in 41 s`, which model, which device, which languages) is one line
+under the bar, on the line that carried its progress messages.
+
+### The font a burn needs
+
+A burn into the picture draws the glyphs, so it needs the target script's font, and a CJK
+face is ~20 MB. The page fetches it the moment you pick **burn into video**, and again if
+you then pick a different target language, into the row under the video output control,
+which counts the bytes in. `subtitler/api.py` answers `/api/font?lang=` with the installed
+face, and the browser keeps the bytes per language: picking burn twice is one download.
+
+A two hour transcription that had to download the font afterwards spent two minutes on
+it. This way the font is usually already there when the cues are.
+
 ### Stopping a job
 
 `POST /api/jobs/<id>/cancel` asks a running job to stop, and the page posts it from a red
@@ -493,7 +509,8 @@ re-encodes the video with no text at all.
 - The browser's own ffmpeg keeps input and output in wasm memory: stay under 1 GB
   per file, and expect a single-threaded libx264 encode. Above that post a `path=` and
   let the server `mux=1` or `burn=1` the video where it already is.
-- Burning CJK captions downloads a CJK font (~20MB) once per session.
+- Burning CJK captions downloads a CJK font (~20MB) once per session, into the row under
+  the video output control from the moment burn is picked.
 - Embedded tracks: `.mkv` (srt) and `.mp4/.mov` (mov_text). WebM tracks are not
   supported by the wasm core.
 

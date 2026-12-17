@@ -410,7 +410,8 @@ def test_font_endpoint_404_when_no_font_installed(client, monkeypatch):
 
 def test_web_ui_is_served(client):
     assert "subtitler" in client.get("/").text
-    for path in ("/app.js", "/style.css", "/ffmpeg-ops.js", "/ffmpeg-client.js"):
+    for path in ("/app.js", "/style.css", "/ffmpeg-ops.js", "/ffmpeg-client.js",
+                 "/fonts.js"):
         assert client.get(path).status_code == 200
 
 
@@ -426,6 +427,38 @@ def test_the_page_states_what_it_is(client):
     # simpleicons.org brings its own fill (#181717), which is invisible on this page
     assert page.count('fill="currentColor"') >= 1
     assert "#181717" not in page
+
+
+def test_the_page_is_the_job_and_nothing_else(client):
+    """The page is the bar, the line under it, and the files a job wrote. A result area
+    over them repeats what the status line already said, and a bar that only appears when
+    a job starts is a page that looks like it has nowhere to put a job: the bar is there
+    from the start, empty, and full when a generation finished."""
+    page = client.get("/").text
+    assert 'id="meta"' not in page, "the result data area is gone"
+    assert "<h2>Result</h2>" not in page
+    assert '<progress id="bar" max="100" value="0"></progress>' in page
+    assert '<details id="preview_panel">' in page, "the preview starts closed"
+    assert 'id="fontrow"' in page, "a burn says how much of its font has arrived"
+    assert 'class="primary"' in page, "the translator is the pick that matters on the page"
+
+
+def test_the_burn_font_arrives_before_the_burn_needs_it():
+    """Picking "burn into video" is the earliest the page knows it wants a font, and a
+    CJK face is ~20 MB: the fetch starts there and keeps the bytes, so the burn after a
+    two hour transcription does not spend two minutes downloading what it could have had
+    during it."""
+    from pathlib import Path
+
+    app = Path(__file__).resolve().parents[1] / "app" / "app.js"
+    js = app.read_text()
+    assert "warmFont" in js, "the burn takes the font the page already downloaded"
+    assert "'#video_output', '#sub_lang', '#language'" in js, "both picks start it"
+    assert "browserBurns" in js, "a server-side burn wants no font in the browser"
+
+    fonts = (app.parent / "fonts.js").read_text()
+    assert "asked.has(lang)" in fonts and "ready.set(lang" in fonts, \
+        "one download per language, and the bytes outlive the download"
 
 
 def test_the_model_picker_names_the_engine_of_each_model():

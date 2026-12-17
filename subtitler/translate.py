@@ -86,7 +86,7 @@ def unload() -> bool:
     router endpoints 404s and the translation has still finished by then.
     """
     try:
-        _post(f"{_BACKEND}/models/unload", {"model": backend_name()}, timeout=30)
+        _post(f"{_BACKEND}/models/unload", {"model": _name_or_explain()}, timeout=30)
         return True
     except Exception:
         return False
@@ -302,22 +302,25 @@ def backend_name() -> str:
     address is a 400 the router answers with `model 'http://llama:9931' not found`.
     That is how a translated movie died on 2026-12-17, one cue from the end.
 
-    Empty when the server will not say, because "" is a missing model and the router
-    says so; the URL was never a name."""
+    An answer of "" is not remembered, because the translator answers empty at start:
+    the start-up log asked while the router was still coming up, the empty answer was
+    kept, and every cue after it carried `"model": ""` — `model name is missing from
+    the request`, at the end of a translation. Only a name found is worth caching."""
     global _BACKEND_NAME
-    if _BACKEND_NAME is None:
-        for entry in _router_list():
-            name = entry.get("id", "").rsplit("/")[-1]
-            if name and (_MODEL is None or name == _MODEL):
-                _BACKEND_NAME = name
-                break
-        else:
-            try:
-                _BACKEND_NAME = (_get(f"{_BACKEND}/v1/models", timeout=5)["data"][0]["id"]
-                                .rsplit("/")[-1])
-            except Exception:
-                _BACKEND_NAME = ""
-    return _BACKEND_NAME
+    if _BACKEND_NAME is not None:
+        return _BACKEND_NAME
+    for entry in _router_list():
+        name = entry.get("id", "").rsplit("/")[-1]
+        if name and (_MODEL is None or name == _MODEL):
+            _BACKEND_NAME = name
+            return name
+    try:
+        name = _get(f"{_BACKEND}/v1/models", timeout=5)["data"][0]["id"].rsplit("/")[-1]
+    except Exception:
+        return ""
+    if name:
+        _BACKEND_NAME = name
+    return name
 
 
 def _router_list() -> list:
@@ -355,9 +358,26 @@ def _leaked(reply: str, cue: str) -> bool:
             or len(reply) > 4.5 * len(cue) + 40)
 
 
+def _name_or_explain() -> str:
+    """The name a request carries, or the reason there is none.
+
+    An empty name is a 400 whose text says `model name is missing from the request`,
+    which is the router's problem, not ours: the folder is empty, or the router was
+    started without `--models-dir`. Say that instead, before the cue is sent."""
+    if not (name := backend_name()):
+        if not ready():
+            return ""      # the request will fail on the connection, which says more
+        raise RuntimeError(
+            f"{_BACKEND} names no model to ask for: its /models list is empty. Fill "
+            f"SUBTITLER_GGUF_DIR (tools/get-model.sh NAME) or give the translator "
+            f"--models-dir /models — the router loads a model on the request that "
+            f"names one, so it has to know the names")
+    return name
+
+
 def _chat(prompt_text: str, lang: str | None = None) -> str:
     body = {
-        "model": backend_name(),   # required by a router, ignored by a single-model server
+        "model": _name_or_explain(),   # required by a router, ignored by a single-model server
         "messages": [{"role": "user", "content": prompt_text}],
         "temperature": MT_TEMPERATURE,
         "max_tokens": MAX_NEW_TOKENS,

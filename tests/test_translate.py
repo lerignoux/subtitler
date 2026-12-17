@@ -35,7 +35,7 @@ from subtitler.transcribe import Segment
 def no_cached_translator():
     """No translator is left over between tests: a job that asks for nothing gets the
     config default, and pointing at another server does not keep the old one's name."""
-    state = {k: getattr(translate, k) for k in ("_BACKEND", "_BACKEND_NAME",
+    state = {k: getattr(translate, k) for k in ("_BACKEND", "_BACKEND_NAME", "_MODEL",
                                                 "_CONTEXT", "_GLOSSARY")}
     yield
     for k, v in state.items():
@@ -117,16 +117,63 @@ class RouterHttp(ServedHttp):
     """A translator in router mode: it lists what it *could* load at /models, and its
     OpenAI list stays empty until one of them answers."""
 
+    TWO = {"data": [{"id": "Hy-MT3-30B-A3B-Q4_K_M", "status": {"value": "unloaded"}},
+                    {"id": "Hy-MT3-7B-Q4_K_M", "status": {"value": "unloaded"}}]}
+
+    def __init__(self, reply="Bonjour tout le monde", models=None):
+        super().__init__(reply)
+        self.models = self.TWO if models is None else models
+
     def urlopen(self, req, timeout=None):
         url = req.full_url if hasattr(req, "full_url") else req
-        if url.endswith("/models"):
-            return _json({"data": [{"id": "Hy-MT3-30B-A3B-Q4_K_M",
-                                    "status": {"value": "unloaded"}},
-                                   {"id": "Hy-MT3-7B-Q4_K_M",
-                                    "status": {"value": "unloaded"}}]})
-        if url.endswith("/v1/models"):
+        if url.endswith("/v1/models"):        # checked first: "/models" is a suffix
             return _json({"data": []})
+        if url.endswith("/models"):
+            return _json(self.models)
         return super().urlopen(req, timeout)
+
+
+def test_a_name_found_late_is_not_lost_to_an_early_no(monkeypatch):
+    """The translator answers empty at start, and the first thing the app does is log
+    its name. An empty answer cached there is what every cue later carried: `model name
+    is missing from the request`, at the end of an hour of translation. What is not
+    found once is asked for again."""
+    class Starting:
+        """A router that is still coming up: the first listing is empty, and the
+        answer after it is what the request has to carry."""
+
+        def __init__(self):
+            self.listings = 0
+
+        def urlopen(self, req, timeout=None):
+            url = req.full_url if hasattr(req, "full_url") else req
+            if url.endswith("/v1/chat/completions"):
+                return _json({"choices": [{"message": {"content": "Bonjour"}}]})
+            if url.endswith("/v1/models"):
+                return _json({"data": []})
+            if url.endswith("/models"):
+                self.listings += 1
+                if self.listings == 1:
+                    return _json({"data": []})
+                return _json({"data": [{"id": "Hy-MT3-7B-Q4_K_M",
+                                        "status": {"value": "loaded"}}]})
+            raise AssertionError(f"unexpected request to {url}")
+
+    http = Starting()
+    monkeypatch.setattr(translate, "_urlopen", http.urlopen)
+    translate.configure(backend="http://llama:9931")
+    assert translate.model_id() == "unknown"          # nothing found, nothing kept
+    assert translate.translate([Segment(0, 1, "Hello")], "en", "fr")[0].text == "Bonjour"
+
+
+def test_no_model_to_name_says_the_folder_is_empty(monkeypatch):
+    """The router's own 400 says `model name is missing`, which is not our problem:
+    the GGUF folder is, and it has to be said in words that can be acted on."""
+    http = RouterHttp("Bonjour", models={"data": []})
+    monkeypatch.setattr(translate, "_urlopen", http.urlopen)
+    translate.configure(backend="http://llama:9931")
+    with pytest.raises(RuntimeError, match="SUBTITLER_GGUF_DIR"):
+        translate.translate([Segment(0, 1, "Hello")], "en", "fr")
 
 
 def test_a_router_names_its_model_before_it_is_loaded(monkeypatch):

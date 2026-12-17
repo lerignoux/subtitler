@@ -11,8 +11,8 @@ services:
   subtitler:
     build:
       args:
-        - HTTP_PROXY=http://192.168.2.3:6665
-        - HTTPS_PROXY=http://192.168.2.3:6665
+        - HTTP_PROXY=http://yourProxy
+        - HTTPS_PROXY=http://yourProxy
         - UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple
         # never UV_EXCLUDE_NEWER: it filters by upload date and cuts the pins.
         # To pin for reproducibility use UV_EXCLUDE_NEWER_PACKAGE, per package.
@@ -20,8 +20,8 @@ services:
         - DEBUG=0
     environment:
       # the STT weights download at run time: without these the first fr/zh job dies
-      - HTTP_PROXY=http://192.168.2.3:6665
-      - HTTPS_PROXY=http://192.168.2.3:6665
+      - HTTP_PROXY=http://yourProxy
+      - HTTPS_PROXY=http://yourProxy
       # and the translator must stay out of it
       - NO_PROXY=localhost,127.0.0.1,llama
       - NVIDIA_VISIBLE_DEVICES=all

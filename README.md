@@ -3,8 +3,7 @@
 Local video/audio → subtitles. Upload to your own server for speech-to-text,
 then do the video work **in the browser** with FFmpeg.wasm.
 
-Created with Qwen 3.8 flash next. The code, the docs and the troubleshooting notes
-were written with it, under a person who read them; the page's footer says the same.
+Created with Qwen 3.8 flash next.
 
 ```
 ┌──────────────────────────┐   opus  ┌────────────────────────┐
@@ -14,8 +13,6 @@ were written with it, under a person who read them; the page's footer says the s
 │   · add subtitle track   │         │  → translation (Hy-MT3)  │
 │   · burn into video      │         └────────────────────────┘
 └──────────────────────────┘
-   only a 16 kHz mono opus track is uploaded (~360 KB/min)
-   the video is never re-encoded on the server
 ```
 
 ## What you get
@@ -64,36 +61,8 @@ sizes otherwise hear as syllables (英伟达 became "je", 简硬 became "Jian-Ro
 docker compose up --build -d      # web UI on http://localhost:8765
 ```
 
-Podman works too, the image uses no BuildKit-only features:
-
-```bash
-podman-compose up --build -d      # or: COMPOSE="podman-compose" ./tests/smoke.sh
-```
-
 - `docker-compose.override.yml` is local (gitignored): copy `docker-compose.override.tpl.yml`
   for the build proxy, the NVIDIA GPU block and the host model cache.
-
-## After changing the code
-
-```bash
-docker compose build subtitler          # a code edit: the deps are a separate layer
-docker compose up -d --force-recreate
-```
-
-`--no-cache` is for when `requirements.txt` or a build arg changed, or when a cached
-layer is the thing that is wrong; it rebuilds 6 GB of torch, so reach for it last.
-
-Compose leaves a running container alone, so a rebuilt image is not the image being
-run until the container is recreated. The error text that results reads like a torch
-bug (`Input type (float) and bias type (c10::BFloat16)`), so the container says which
-code it is running:
-
-```bash
-docker compose exec subtitler grep -c "next(model.parameters" /app/subtitler/transcribe.py
-```
-
-One means the running image has the current device handling. Zero or "no such file"
-means you are debugging an image you already fixed.
 
 ## Serving the translator (Hy-MT3)
 
@@ -123,17 +92,7 @@ disk. To run the translator somewhere the compose file does not manage, start
 the CPU, `--jinja` renders Hy-MT3's chat template, `-c 8192` is what the model card
 states. Then point `BACKEND_URL` at it.
 
-And when the interview is full of names, tell the translator what they become:
-
-```bash
-printf '英伟达\tNvidia\n简硬\tJian-Rou\n' > terms.tsv
-curl -F "path=/root/downloads/interview.mkv" -F "sub_lang=fr" -F "mt_glossary=@terms.tsv" \
-  http://localhost:8765/api/transcribe
-```
-
-Sizes, and what they cost (30B-A3B has ~3B active parameters, so CPU-only is
-usable: ~10 tokens/s, ~3 s per cue):
-
+### Sizes, and what they cost:
 | build | RAM | note |
 |---|---|---|
 | `30b` (Hy-MT3-30B-A3B-Q4_K_M) | 19.5 GB | what to run if you have it: correct names, numbers, idioms |
@@ -220,7 +179,7 @@ in the subtitle.
 - The image vendors `@ffmpeg/core` (~31MB) at build time; `tools/fetch_wasm.sh`
   does the download when it is not already on disk.
 
-### The image, and the one requirements.txt
+### The image, and requirements.txt
 
 `Dockerfile` is the whole build: a public `python:3.12-slim`, the apt packages ffmpeg
 and libass need, one venv, and one requirements file. There is no base image of mine to
@@ -266,8 +225,8 @@ build proxy does not help there — the running container needs it too:
 
 ```yaml
 environment:
-  - HTTP_PROXY=http://192.168.2.3:6665
-  - HTTPS_PROXY=http://192.168.2.3:6665
+  - HTTP_PROXY=http://yourProxy
+  - HTTPS_PROXY=http://yourProxy
   - NO_PROXY=localhost,127.0.0.1,llama
 ```
 

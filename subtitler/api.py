@@ -110,14 +110,30 @@ def health():
             # a router answers empty: this says whether its weights are resident, and
             # None when the server did not tell us (an old llama.cpp without the list)
             "translator_loaded": tr_mod.loaded(),
-            # what `mt_model=` may name: the router's own list, loaded or not. The
-            # names are what a caller can ask for, so printing them is the control.
-            "mt_models": tr_mod.model_names(),
+            # what `mt_model=` may name: the router's own list, loaded or not, with the
+            # size and the note from the GGUF catalogue. The page's picker is built from
+            # these, so the 5 GB and the 19.5 GB question is legible before it runs.
+            "mt_models": _mt_models(),
             "translator_models": gguf.catalog(),
             "source": str(Path(__file__).resolve().parent),
             "wasm": WASM_CORE.exists(),
             "max_upload": MAX_UPLOAD_BYTES,
             "fonts": {lang: (font_for(lang) or {}).get("family") for lang in SUB_LANGS}}
+
+
+def _mt_models() -> list[dict]:
+    """The translator's models as the page sees them: the names the router answers to,
+    with the download size and the note of the GGUF that has the same stem.
+
+    The catalogue is what a caller choosing between them needs (`tools/get-model.sh`
+    lists the same), and the router's answer to "is it loaded" says why waiting for the
+    next request may take a minute.
+    """
+    known = {Path(m["file"]).stem: m for m in gguf.catalog()}
+    return [{**m, "gb": known.get(m["model"], {}).get("gb"),
+             "ram": known.get(m["model"], {}).get("ram"),
+             "note": known.get(m["model"], {}).get("note")}
+            for m in tr_mod.model_details()]
 
 
 @app.post("/api/transcribe")
@@ -255,11 +271,12 @@ def _execute(job_id: str, src: Path, out_dir: Path, model: str, language: str,
              sub_lang: str | None, formats: list[str], mt: dict) -> None:
     job = JOBS[job_id]
     job["status"] = "running"
+    phases = _phases(bool(sub_lang) and sub_lang != (language or "auto"))
     try:
         res = run(src, out_dir=out_dir, model=model, audio_lang=language,
                   sub_lang=sub_lang, formats=formats,
-                  progress=_progress_cb(job_id), stage=_stage_cb(job_id),
-                  cancel=_ASKED.get(job_id), **mt)
+                  progress=_progress_cb(job_id, phases), stage=_stage_cb(job_id),
+                  phase=_phase_cb(job_id), cancel=_ASKED.get(job_id), **mt)
     except Cancelled as e:
         # the page asked for this, and it is not a failure: the pipeline already handed
         # the weights back on the way out, which is the part worth saying on a 12 GB
@@ -345,12 +362,49 @@ def _stage_cb(job_id: str):
     return stage
 
 
-def _progress_cb(job_id: str):
+# The bar of a job is its phases, not one phase's: `progress(done, total)` counts within
+# whatever `phase(name)` last named, and each phase gets its slice of the bar. The slice
+# is the whole reason the page's bar moved again: a transcription that reaches 99% of its
+# own phase left the bar at 99 while the translator generated for an hour, which looked
+# like a hung job to anyone watching a 2 h movie (2026-12-17).
+#
+# "translate" is only asked for when the subtitle language differs from the audio's, so
+# its slice goes back to the transcription rather than leaving a hole in the bar.
+PHASES = {"extract": (0.0, 5.0), "stt": (5.0, 60.0), "translate": (60.0, 92.0),
+          "write": (92.0, 95.0), "video": (95.0, 99.0)}
+
+# what the numbers a phase reports are, for the line under the bar
+PHASE_UNITS = {"extract": ("extracting", "s"), "stt": ("transcribing", "s of audio"),
+               "translate": ("translating", "characters of source"),
+               "write": ("writing", "files"), "video": ("the video", "s")}
+
+
+def _phases(translating: bool) -> dict[str, tuple[float, float]]:
+    """The slices, with the transcription's ending where the translation would begin."""
+    if translating:
+        return PHASES
+    return {**{k: v for k, v in PHASES.items() if k != "translate"},
+            "stt": (5.0, 92.0)}
+
+
+def _phase_cb(job_id: str):
+    def phase(name: str) -> None:
+        JOBS[job_id]["phase"] = name
+    return phase
+
+
+def _progress_cb(job_id: str, phases: dict[str, tuple[float, float]]):
     def progress(done: float, total: float) -> None:
-        if total > 0:
-            job = JOBS[job_id]
-            job["progress"] = round(min(99.0, 100.0 * done / total), 1)
-            job["message"] = f"transcribing {done:.0f} / {total:.0f} s"
+        if total <= 0:
+            return
+        job = JOBS[job_id]
+        name = job.get("phase") or "stt"
+        lo, hi = phases.get(name, (job["progress"], 99.0))
+        # a bar that only goes forward is the difference between a job that looks busy
+        # and one that looks like it restarted
+        job["progress"] = round(max(job["progress"], lo + (hi - lo) * min(1.0, done / total)), 1)
+        label, unit = PHASE_UNITS.get(name, (name, ""))
+        job["message"] = f"{label} {done:.0f} / {total:.0f} {unit}".strip()
     return progress
 
 
@@ -360,6 +414,7 @@ def _snapshot(job_id: str) -> dict:
     if not entry:
         return {}
     out = {k: entry[k] for k in ("status", "progress", "message", "source")}
+    out["phase"] = entry.get("phase")
     out["job_id"] = job_id
     if entry.get("result"):
         out["result"] = entry["result"]

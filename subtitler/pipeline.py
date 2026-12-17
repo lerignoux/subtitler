@@ -52,7 +52,7 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
         device: str | None = None, keep_audio: bool = False,
         backend_url: str | None = None, translate_context: int | None = None,
         translate_glossary: str | None = None, translate_model: str | None = None,
-        progress=None, stage=None, cancel: Asked | None = None) -> Result:
+        progress=None, stage=None, phase=None, cancel: Asked | None = None) -> Result:
     """source -> wav -> transcribe -> (optional translate) -> srt/vtt/json -> (optional burn).
 
     sub_lang: None = same language as the audio. Any other target is the Translator's
@@ -62,9 +62,16 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
     `cancel` asks the job to stop: `Cancelled` is raised at the next checkpoint and the
     memory the job took is handed back on the way out, which is the part that matters
     on a card both the transcriber and the translator want.
+
+    `progress(done, total)` counts within the phase `phase(name)` last named: seconds of
+    audio for "stt", characters of source for "translate". The bar of a job is the sum
+    of its phases, and a phase that reports nothing still gets its slice: a translation
+    that outlasts the transcription it follows used to park a bar at 99% (the
+    transcription's own ceiling) while the generator ran for an hour (2026-12-17).
     """
     t0 = time.time()
     stage = stage or (lambda msg: None)
+    phase = phase or (lambda name: None)
     source = Path(source).expanduser().resolve()
     if not source.exists():
         raise FileNotFoundError(source)
@@ -85,11 +92,13 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
     if cancel:
         cancel.check("before reading the file")
     stage("extracting audio")
+    phase("extract")
     extract_audio(source, wav, cancel=cancel)
 
     stage(f"loading {model} + transcribing"
           if model_is_cached(model) else
           f"downloading {model} weights, first run only")
+    phase("stt")
     try:
         tr: Transcript = transcribe(
             wav, model_size=model, language=audio_lang, device=device, progress=progress,
@@ -114,8 +123,10 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
 
     def translate(detected: str, target: str) -> list:
         stage(f"translating {detected} -> {target} with {tr_mod.model_id()}")
+        phase("translate")
         try:
-            return tr_mod.translate(segments, detected, target, cancel=cancel)
+            return tr_mod.translate(segments, detected, target, cancel=cancel,
+                                    progress=progress)
         finally:
             # the translation is over: the translator may keep its weights no longer
             # than the transcription did
@@ -129,6 +140,7 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
         cancel.check("before writing the files")
     suffix = f".{target}" if target != detected else ""
     stage("writing " + ", ".join(formats))
+    phase("write")
     files = sub_mod.write(tr, out_dir, source.stem, formats, suffix=suffix)
 
     burned = None
@@ -137,6 +149,7 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
             raise RuntimeError("burn-in needs a video input")
         srt = files.get("srt") or sub_mod.write(tr, out_dir, source.stem, ["srt"], suffix=suffix)["srt"]
         stage("burning subtitles")
+        phase("video")
         burned = burn_mod.burn(source, srt, out_dir / f"{source.stem}.subbed.mkv",
                                style=burn_mod.style_for(target), cancel=cancel)
 
@@ -146,6 +159,7 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
             raise RuntimeError("muxing needs a video input")
         srt = files.get("srt") or sub_mod.write(tr, out_dir, source.stem, ["srt"], suffix=suffix)["srt"]
         stage("muxing subtitles")
+        phase("video")
         muxed = mux_subtitles(source, srt,
                               out_dir / f"{source.stem}.subbed{subtitle_output_ext(source)}",
                               cancel=cancel)

@@ -34,7 +34,7 @@ def stubs(monkeypatch):
                 progress(seg.end, tr.duration)
         return tr
 
-    def fake_translate(segments, src, tgt, cancel=None):
+    def fake_translate(segments, src, tgt, cancel=None, progress=None):
         calls["translate"] = (src, tgt)
         return [Segment(s.start, s.end, s.text.upper()) for s in segments]
 
@@ -145,6 +145,41 @@ def test_a_job_asked_to_stop_earlier_does_not_read_the_file(sample_video, tmp_pa
                      cancel=asked)
     assert stubs["transcribe"] == {}, "the run got further than it was asked to"
     assert list(tmp_path.glob("*.srt")) == []
+
+
+def test_a_translation_reports_how_much_of_it_generated(sample_video, tmp_path, stubs,
+                                                        monkeypatch):
+    """The transcription says what it did in seconds; the translation has no seconds, so
+    it reports the source it has generated. Without that the bar sits at the end of the
+    transcription while a 2 h movie's cues go through the generator one at a time."""
+    seen = []
+
+    def counted(segments, src, tgt, cancel=None, progress=None):
+        assert progress, "the translation cannot report without someone to report to"
+        progress(6, 12)
+        progress(12, 12)
+        return [Segment(s.start, s.end, s.text.upper()) for s in segments]
+
+    monkeypatch.setattr(pipeline.tr_mod, "translate", counted)
+    pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano",
+                 sub_lang="zh", progress=lambda done, total: seen.append((done, total)))
+    assert seen[-2:] == [(6, 12), (12, 12)]
+
+
+def test_the_phases_a_bar_is_made_of(sample_video, tmp_path, stubs, monkeypatch):
+    """The pipeline names the phase its progress numbers belong to: seconds of audio for
+    the transcription, characters for the translation, and the page can only tell those
+    apart if it is told which is which."""
+    seen = []
+
+    def counted(segments, src, tgt, cancel=None, progress=None):
+        progress(12, 12)
+        return [Segment(s.start, s.end, s.text.upper()) for s in segments]
+
+    monkeypatch.setattr(pipeline.tr_mod, "translate", counted)
+    pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano",
+                 sub_lang="zh", phase=seen.append, progress=lambda d, t: seen.append((d, t)))
+    assert seen == ["extract", "stt", (1.5, 2.0), "translate", (12, 12), "write"]
 
 
 def test_run_reports_progress(sample_video, tmp_path, stubs):

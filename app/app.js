@@ -32,8 +32,34 @@ async function init() {
       group.appendChild(o);
     }
     sel.value = health.default_model;
+    mtPicker(health.mt_models || [], health.translator);
   } catch {
     $('#device').textContent = 'API unreachable';
+  }
+}
+
+// The translator's own list, from GET /api/health -> mt_models: the router names the
+// GGUFs in its folder, and loads the one a job asks for, so the choice is which of them
+// a job loads 5 GB or 19.5 GB of onto the card. Empty value asks for nothing: the app
+// answers with the first model the router knows, which is what health.translator says.
+function mtPicker(models, dflt) {
+  const sel = $('#mt_model');
+  sel.innerHTML = '';
+  const ask = (value, text, title) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = text;
+    if (title) o.title = title;
+    sel.appendChild(o);
+  };
+  ask('', dflt ? `${dflt} (the translator's own choice)` : 'translator default',
+    'a job that names no model gets the first one the translator knows');
+  for (const m of models) {
+    const size = m.gb ? `${m.gb} GB` : null;
+    ask(m.model, m.model + (size ? ` (${size})` : ''),
+      [size, m.ram ? `${m.ram} of RAM` : null, m.note,
+       m.loaded ? 'its weights are resident now' : null]
+        .filter(Boolean).join(' - '));
   }
 }
 
@@ -94,6 +120,8 @@ $('#form').addEventListener('submit', async (e) => {
       // mux=1 / burn=1: the same work, with the server's ffmpeg instead of wasm's
       fd.append(mode === 'burn' ? 'burn' : 'mux', '1');
     }
+    const mt = $('#mt_model').value;
+    if (mt) fd.append('mt_model', mt);
 
     const { job_id } = await (await fetch('/api/transcribe', { method: 'POST', body: fd })).json();
     running = job_id;

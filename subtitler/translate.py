@@ -265,16 +265,31 @@ def _post(url: str, payload: dict, timeout: float = 300) -> dict:
         raise RuntimeError(f"{url} -> {e} — {BACKEND_HINT}") from e
 
 
-def model_names() -> list:
-    """Every name the translator would answer to: the router lists the models in its
-    folder, and a single-model server has exactly one. Empty when the server is not up
-    to say, which is the one case where a name cannot be checked."""
-    if names := [e.get("id", "").rsplit("/")[-1] for e in _router_list() if e.get("id")]:
-        return names
+def _offerings() -> list[dict]:
+    """Every model the translator would answer to, and whether it is resident: the
+    router lists the models in its folder, and a single-model server has exactly one.
+    Empty when the server is not up to say, which is the one case where a name cannot
+    be checked."""
+    if router := _router_list():
+        return [{"model": m["id"].rsplit("/")[-1],
+                 "loaded": (m.get("status") or {}).get("value") == "loaded"}
+                for m in router if m.get("id")]
     try:
-        return [_get(f"{_BACKEND}/v1/models", timeout=5)["data"][0]["id"].rsplit("/")[-1]]
+        name = _get(f"{_BACKEND}/v1/models", timeout=5)["data"][0]["id"].rsplit("/")[-1]
+        return [{"model": name, "loaded": True}]
     except Exception:
         return []
+
+
+def model_names() -> list:
+    """Every name the translator would answer to: what `mt_model=` may name."""
+    return [m["model"] for m in _offerings()]
+
+
+def model_details() -> list[dict]:
+    """The same list, with whether each model's weights are resident: the page's
+    translator picker needs the name and the answer to "is it loaded" together."""
+    return _offerings()
 
 
 def unknown_model(name: str) -> str:
@@ -385,7 +400,8 @@ def _chat(prompt_text: str, lang: str | None = None) -> str:
     return _clean(_post(f"{_BACKEND}/v1/chat/completions", body)["choices"][0]["message"]["content"], lang)
 
 
-def translate(segments: list[Segment], src: str, tgt: str, cancel=None) -> list[Segment]:
+def translate(segments: list[Segment], src: str, tgt: str, cancel=None,
+              progress=None) -> list[Segment]:
     """Translate in place, cue by cue, timings preserved.
 
     Cue by cue because the answer must line up with the cue: batching a window
@@ -395,12 +411,19 @@ def translate(segments: list[Segment], src: str, tgt: str, cancel=None) -> list[
     `cancel` asks the job to stop, and a cue is the checkpoint: the translation of a
     2 h movie is hundreds of calls, so a stop is noticed in a second rather than at the
     end of the run.
+
+    `progress` reports the characters of the source handled out of the total, which is
+    the honest proxy for how much generating is left: the answer is about as long as the
+    cue. Cue count would be the same shape and a worse guess, because a 2 s cue and a
+    12 s cue do not cost the same generation.
     """
     if not segments or src == tgt:
         return segments
     if tgt not in LANG_NAMES:
         raise ValueError(f"unsupported subtitle language: {tgt}")
 
+    total = sum(len(seg.text) for seg in segments)
+    done = 0
     out: list[Segment] = []
     for i, seg in enumerate(segments):
         if cancel:
@@ -409,6 +432,7 @@ def translate(segments: list[Segment], src: str, tgt: str, cancel=None) -> list[
             cancel.check(f"after cue {i} of {len(segments)}")
         if not seg.text.strip():
             out.append(seg)
+            done += len(seg.text)
             continue
         text = translate_cue(segments, i, src, tgt)
         if not text:
@@ -416,6 +440,9 @@ def translate(segments: list[Segment], src: str, tgt: str, cancel=None) -> list[
                 f"{model_id()} returned no translation for cue {i + 1} ({seg.text!r})"
             )
         out.append(Segment(seg.start, seg.end, text))
+        done += len(seg.text)
+        if progress:
+            progress(done, total)
     return out
 
 

@@ -52,6 +52,13 @@ two Cues of a translation, before an ffmpeg child is started. Nothing inside
 weights it was holding go back to the card before the stop is reported.
 _Avoid_: cancel (that is the ask; the Checkpoint is where it lands)
 
+**Phase**:
+One of the five slices a Job's bar is made of: reading the file, transcribing,
+translating, writing the files, and the video. `progress` counts within the Phase last
+named, which is how a translation that outlasts its transcription moves the bar instead
+of leaving it where the transcription stopped.
+_Avoid_: stage (that is the text under the bar, the Phase is the number)
+
 **Cancel**:
 The ask a client makes of a running Job (`POST /api/jobs/<id>/cancel`), answered at the
 next Checkpoint. A Job that was asked reads `cancelling`, then `cancelled`, which is an

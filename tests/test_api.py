@@ -66,11 +66,27 @@ def test_a_translator_model_that_is_not_there_says_so_before_the_job(client, mon
 
 def test_the_translator_names_are_the_api_s_answer(client, monkeypatch):
     """A caller choosing `mt_model=` has to be told what is on offer: the router's list,
-    not the download names in gguf.py."""
-    monkeypatch.setattr(api.tr_mod, "model_names", lambda: ["Hy-MT3-7B-Q4_K_M",
-                                                    "Hy-MT3-30B-A3B-Q4_K_M"])
+    not the download names in gguf.py, and the page's picker needs the size with it."""
+    monkeypatch.setattr(api.tr_mod, "model_details", lambda: [
+        {"model": "Hy-MT3-7B-Q4_K_M", "loaded": False},
+        {"model": "Hy-MT3-30B-A3B-Q4_K_M", "loaded": True}])
     body = client.get("/api/health").json()
-    assert body["mt_models"] == ["Hy-MT3-7B-Q4_K_M", "Hy-MT3-30B-A3B-Q4_K_M"]
+    assert [(m["model"], m["loaded"]) for m in body["mt_models"]] == [
+        ("Hy-MT3-7B-Q4_K_M", False), ("Hy-MT3-30B-A3B-Q4_K_M", True)]
+    # the GGUF catalogue is what makes the choice a 5 GB or a 19.5 GB one
+    assert body["mt_models"][0]["gb"] == 5.1
+    assert body["mt_models"][1]["gb"] == 19.5
+    assert body["mt_models"][1]["ram"] == "26GB"
+
+
+def test_a_model_the_catalogue_does_not_know_still_shares_its_name(client, monkeypatch):
+    """A GGUF someone dropped in /models is as askable as one this app downloaded: the
+    router's word is enough, and the size is simply unknown."""
+    monkeypatch.setattr(api.tr_mod, "model_details",
+                        lambda: [{"model": "something-custom-Q6", "loaded": False}])
+    body = client.get("/api/health").json()
+    assert body["mt_models"] == [{"model": "something-custom-Q6", "loaded": False,
+                                 "gb": None, "ram": None, "note": None}]
 
 
 def test_a_running_job_can_be_asked_to_stop(client):
@@ -97,6 +113,37 @@ def test_a_job_that_is_over_answers_a_cancel_like_anything_else(client):
 
 def test_a_job_that_never_ran_has_nothing_to_stop(client):
     assert client.post("/api/jobs/never/cancel").status_code == 404
+
+
+def test_the_bar_is_the_job_and_not_the_transcription(client):
+    """A transcription ends at 99% of its own phase, which is where the page sat while a
+    2 h movie's translation generated for an hour. Each phase gets a slice, and the bar
+    only moves up."""
+    api.JOBS["mv"] = {"status": "running", "progress": 0.0, "message": "", "source": "m"}
+    phases = api._phases(translating=True)
+    cb = api._progress_cb("mv", phases)
+    phase = api._phase_cb("mv")
+
+    phase("extract")
+    cb(30, 60)                                  # half of the extraction
+    assert api.JOBS["mv"]["progress"] == 2.5
+    phase("stt")
+    cb(1800, 3600)                              # half an hour of a 2 h movie
+    assert api.JOBS["mv"]["progress"] == 32.5
+    phase("translate")
+    cb(4000, 8000)                              # half the cues' worth of generation
+    assert api.JOBS["mv"]["progress"] == 76.0
+    assert api.JOBS["mv"]["message"] == "translating 4000 / 8000 characters of source"
+    cb(1000, 8000)                              # a late report from a restarted phase
+    assert api.JOBS["mv"]["progress"] == 76.0, "the bar went backwards"
+
+
+def test_a_job_that_needs_no_translation_uses_the_whole_bar():
+    """The translation's slice is not a hole to leave in the bar when there is no
+    translation to fill it: the transcription is then worth up to 92%."""
+    phases = api._phases(translating=False)
+    assert "translate" not in phases
+    assert phases["stt"] == (5.0, 92.0)
 
 
 def test_a_cancelled_job_is_cancelled_and_not_an_error(client, monkeypatch):
@@ -188,9 +235,10 @@ def test_job_message_tracks_progress_and_stages(client):
     api._stage_cb("abc123")("translating fr -> zh with Qwen/Qwen3-4B-Instruct-2507")
     assert api.JOBS["abc123"]["message"] == (
         "translating fr -> zh with Qwen/Qwen3-4B-Instruct-2507")
-    api._progress_cb("abc123")(30.0, 120.0)
-    assert api.JOBS["abc123"]["progress"] == 25.0
-    assert api.JOBS["abc123"]["message"] == "transcribing 30 / 120 s"
+    api._phase_cb("abc123")("stt")
+    api._progress_cb("abc123", api._phases(translating=True))(30.0, 120.0)
+    assert api.JOBS["abc123"]["progress"] == 18.8       # a quarter of the 5% .. 60% slice
+    assert api.JOBS["abc123"]["message"] == "transcribing 30 / 120 s of audio"
 
 
 def test_upload_over_the_limit_is_refused(client, monkeypatch):

@@ -298,6 +298,27 @@ nginx has to be told to let the upgrade through:
 Without those lines nothing is broken, just noisier: the UI polls `/api/jobs/<id>`
 every 1.5 s, which is what it used to do (at 800 ms) before the socket existed.
 
+### What the bar is
+
+A job is five phases, and the bar is the sum of them, not the last one to report:
+
+| phase | slice | what it counts |
+| --- | --- | --- |
+| `extract` | 0 - 5% | seconds of the file being read |
+| `stt` | 5 - 60% | seconds of audio transcribed |
+| `translate` | 60 - 92% | characters of source generated |
+| `write` | 92 - 95% | the subtitle files |
+| `video` | 95 - 99% | the burn or mux |
+
+Half the cues' worth of source through the generator is half the bar. Cue count would
+move too, and is a worse guess: a 2 s cue and a 12 s cue are not the same generation,
+and neither is a movie where the translation outlasts its transcription. Before this,
+the transcription's own 99% was the whole bar, and the page sat there for an hour while
+the model worked.
+
+A job that needs no translation gets the `translate` slice back: `stt` then runs 5 - 92%
+so the bar has no hole in it. The bar only ever moves up.
+
 ### Stopping a job
 
 `POST /api/jobs/<id>/cancel` asks a running job to stop, and the page has a **Cancel**
@@ -348,14 +369,15 @@ The browser uses the same routes, over a websocket it opens itself.
 | `mux=1` | answer with a copy of the video that carries the subtitle track, no re-encode |
 | `burn=1` | answer with a copy whose pictures have the cues baked in (needs the target script's font) |
 | `backend_url`, `mt_context`, `mt_glossary` | the translator: an address other than `BACKEND_URL`, the cue window, a TSV |
-| `mt_model=Hy-MT3-7B-Q4_K_M` | which of the translator's models answers. `GET /api/health` lists the names under `mt_models`; the translator container starts empty and loads the one asked for, so the 5 GB and the 19.5 GB question is a per-job choice |
+| `mt_model=Hy-MT3-7B-Q4_K_M` | which of the translator's models answers. `GET /api/health` lists the names under `mt_models`; the translator container starts empty and loads the one asked for, so the 5 GB and the 19.5 GB question is a per-job choice. The page has a **translator model** picker for the same field, built from `mt_models` with each one's size |
 
 A `path` outside the jobs dir or the `SUBTITLER_INPUT_DIRS` mounts is refused, and so is
 a glossary: that is the only thing standing between an HTTP client and your filesystem.
 
 `GET /api/health` answers the device, the STT engine's deps and warnings, the GGUFs and
-which are on disk, the translator's address and whether it answers, the version the app
-was built with, and the upload limit. `GET /api/jobs` lists recent jobs, newest first.
+which are on disk, the translator's address and whether it answers, the models the
+translator can be asked for with their sizes under `mt_models`, the version the app was
+built with, and the upload limit. `GET /api/jobs` lists recent jobs, newest first.
 
 ## Big files (over 1 GB)
 

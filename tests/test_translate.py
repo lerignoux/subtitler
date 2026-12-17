@@ -404,6 +404,18 @@ def test_a_clean_cue_is_not_asked_twice(monkeypatch):
     assert len(calls) == 1
 
 
+def test_a_translation_reports_the_source_it_generated(monkeypatch):
+    """Half the source through the generator is half the bar. Cue count would do, and is
+    a worse guess: a 2 s cue and a 12 s cue are not the same generation."""
+    monkeypatch.setattr(translate, "_chat", lambda p, lang=None: "oui")
+    translate.configure(backend="http://llama:8080")
+    seen = []
+    segs = [Segment(0, 1, "bonjour"), Segment(1, 2, "bonjour monde"),
+            Segment(2, 3, "x" * 11)]
+    translate.translate(segs, "en", "fr", progress=lambda done, total: seen.append((done, total)))
+    assert seen == [(7, 31), (20, 31), (31, 31)]
+
+
 def test_a_translation_stops_at_the_next_cue_when_asked(monkeypatch):
     """The page has a Cancel next to the progress bar, and a 2 h movie is hundreds of
     cues: the ask has to be heard at the next one, not at the end of the run."""

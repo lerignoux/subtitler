@@ -17,9 +17,6 @@ const STT_ENGINES = {cohere: 'Cohere Transcribe 2 (word timestamps, best for nam
 async function init() {
   try {
     health = await (await fetch('/api/health')).json();
-    // which device the weights land on, and nothing else: the engine is a property of
-    // the branch, not of the page (docs/adr/0001)
-    $('#device').textContent = `on ${health.device}`;
     const sel = $('#model');
     let group = null, engine = null;
     for (const m of health.stt_models) {
@@ -45,8 +42,14 @@ async function init() {
     } catch {
       $('#corrections_panel').hidden = true;
     }
-  } catch {
-    $('#device').textContent = 'API unreachable';
+  } catch (err) {
+    // the line under the title used to be the page's only sign of a server that is not
+    // there. Nothing came back from it, so the model selects are empty and a job started
+    // now goes to the server blind: the page says where it stands, in words it can act on
+    show('#error');
+    $('#error').textContent = `the server told the page nothing (${err}): no transcript
+      model, no translator model, nothing to pick from. It answers on its own restart if
+      it is up at all`;
   }
 }
 

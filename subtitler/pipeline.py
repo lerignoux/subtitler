@@ -86,6 +86,12 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
     tr: Transcript = transcribe(
         wav, model_size=model, language=audio_lang, device=device, progress=progress,
     )
+    # the card is handed back the moment the transcript is in, translated or not: the
+    # translator wants the same 12 GB (9 GB of STT weights plus a 30B translation does
+    # not fit on any card here), and a job that transcribes without translating used to
+    # keep those 9 GB until the container restarted — which is how the next job's
+    # weights found a full card and OOMed before loading (2026-12-17)
+    release_stt()
 
     detected = tr.language
     target = sub_lang or detected
@@ -101,9 +107,6 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
             tr_mod.unload()
 
     if target != detected:
-        # the machine has never had room for the transcriber's 9 GB and the
-        # translator's 19.5 GB at once, so the transcriber steps out first
-        release_stt()
         segments = translate(detected, target)
 
     tr.segments = segments

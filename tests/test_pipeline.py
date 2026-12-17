@@ -106,14 +106,15 @@ def test_the_translator_and_the_transcriber_never_hold_the_machine_at_once(
     assert order == ["release", "translate", "unload"], order
 
 
-def test_the_transcriber_is_not_freed_when_no_translation_is_asked(
+def test_the_card_is_handed_back_when_the_transcript_is_in(
         sample_video, tmp_path, stubs):
-    """A same-language run never needs the room: the weights stay, and the next job of
-    the same video does not pay the load twice."""
-    called = []
-    stubs.pop("_monkeypatch").setattr(pipeline, "release_stt", lambda: called.append("release"))
+    """Even a same-language run: 9 GB of STT weights on a 12 GB card is 9 GB the
+    translator cannot have, and the next job's weights OOM before they load if the card
+    is never handed back (2026-12-17). Paying the reload again is the cheaper half."""
+    order = []
+    stubs.pop("_monkeypatch").setattr(pipeline, "release_stt", lambda: order.append("release"))
     pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", sub_lang="fr")
-    assert called == []
+    assert order == ["release"]
 
 
 def test_run_reports_progress(sample_video, tmp_path, stubs):

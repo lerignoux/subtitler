@@ -172,6 +172,62 @@ def test_readiness_reads_the_mapping_key_not_its_class_names(monkeypatch):
     assert transcribe.cohere_ready() is False
 
 
+def test_a_full_card_refuses_before_the_weights_come_down(monkeypatch):
+    """The 2026-12-17 movie: 12 GB of GPU, all of it held by something else. The job
+    must not spend a load and a part of 31 min finding that out — the card is asked, and
+    the answer says who is being asked to leave."""
+    monkeypatch.setattr(transcribe, "vram_free_gb", lambda: 0.4)
+    with pytest.raises(transcribe.OutOfMemory) as exc:
+        transcribe.preflight("cohere-transcribe-2.0", "cuda")
+    msg = str(exc.value)
+    assert "ran out of the GPU" in msg and "0.4 GB of the card is free" in msg
+    assert "asked before the weights were loaded" in msg
+    assert exc.value.part_secs is None      # not the part's fault
+
+
+def test_a_card_that_is_free_enough_says_nothing(monkeypatch):
+    monkeypatch.setattr(transcribe, "vram_free_gb", lambda: 11.0)
+    transcribe.preflight("cohere-transcribe-2.0", "cuda")
+
+
+def test_a_load_that_refused_is_not_treated_as_a_too_long_part(monkeypatch):
+    """Halving a part is the answer to a part, not to weights that never arrived: the
+    refusal that already explains itself goes back as it came."""
+    started = []
+
+    def engine(part, progress=None):
+        started.append(part)
+        raise transcribe.OutOfMemory("cohere-transcribe-2.0 ran out of the GPU", None)
+
+    monkeypatch.setattr(transcribe, "slice_audio",
+                        lambda src, st, en, dst: dst.write_text("part"))
+    audio = Path("movie.wav")
+    with pytest.raises(transcribe.OutOfMemory) as exc:
+        transcribe.run_part(audio, 0, 0.0, 31 * 60, engine, None, 31 * 60)
+    assert "ran out of the GPU" in str(exc.value)
+    assert len(started) == 1                # tried once, not three times
+
+
+def test_a_part_too_big_for_the_device_is_cut_in_half(monkeypatch):
+    """The other half of the same lesson: the machine says the length was wrong, so the
+    length is halved until it stops saying so."""
+    tried = []
+
+    def engine(part, progress=None):
+        tried.append(part.name)
+        if len(tried) == 1:
+            raise MemoryError("CUDA out of memory")
+        return transcribe.Transcript(language="fr", language_probability=1.0, duration=1.0,
+                                     segments=[transcribe.Segment(0, 1, "bonjour")],
+                                     model="m", device="cpu")
+
+    monkeypatch.setattr(transcribe, "slice_audio",
+                        lambda src, s, e, dst: dst.write_text("part"))
+    audio = Path("movie.wav")
+    out = transcribe.run_part(audio, 0, 0.0, 120, engine, None, 120)
+    assert len(out) == 2                      # the two halves, both processed
+
+
 def _load_cohere_with_fakes(monkeypatch, moves: bool):
     """Drive load_cohere against a torch/transformers fake. `moves` says whether the
     fake honours `.to(device)` — which is how an image built before the fix behaves."""

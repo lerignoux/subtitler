@@ -184,6 +184,19 @@ _OOM = ("out of memory", "bad_alloc", "cannot allocate", "DefaultCPUAllocator")
 STT_NAMES = ("cohere-transcribe-2.0", "cohere-transcribe-2.0-nano")
 
 
+class OutOfMemory(RuntimeError):
+    """The device said no, in words worth acting on.
+
+    Its own type because a load-time refusal and a too-long part are both "out of
+    memory" to a caller, and they want opposite answers: one is the wrong model for the
+    card, the other is the wrong part length. `part_secs` is the second shape only.
+    """
+
+    def __init__(self, message: str, part_secs: float | None = None):
+        super().__init__(message)
+        self.part_secs = part_secs
+
+
 def is_out_of_memory(e: BaseException) -> bool:
     """Did this exception run out of memory, in the way that kills a worker?
 
@@ -191,56 +204,95 @@ def is_out_of_memory(e: BaseException) -> bool:
     RuntimeError, and the CPU allocator dies as a bare `MemoryError` or a C++
     `bad_alloc` that arrives as an Exception with one of these words in it.
     """
+    if isinstance(e, OutOfMemory):
+        return True                       # ours, already translated into advice
     if isinstance(e, MemoryError):
         return True                       # the allocator said no, in as many words
     text = f"{type(e).__name__}: {e}".lower()
     return any(w in text for w in _OOM)
 
 
+def vram_free_gb() -> float | None:
+    """GB of the card torch is not using, or None when there is no card to ask.
+
+    torch only, because the card lies no other way: the machine's RAM says nothing
+    about a 12 GB GPU that is 97% full. `mem_get_info` asks the driver, so it counts
+    what another process is holding — the translator container, or the transcription
+    this process loaded a minute ago and has not let go of yet.
+    """
+    try:
+        import torch
+        if not torch.cuda.is_available():
+            return None
+        free, _total = torch.cuda.mem_get_info()
+        return free / 1024 ** 3
+    except Exception:
+        return None
+
+
 def out_of_memory(model_size: str, device: str, already: bool = False,
                   part_secs: float | None = None) -> str:
     """Why the job will not fit, said far enough to act on.
 
-    The machine's free RAM is asked at the moment of the failure: a translator
-    container holding 20 GB is the usual reason a transcription has nowhere to go, and
-    naming it beats a stack trace that stops at `MemoryError`. `already` tells whether
-    the model was loaded and failed, or whether the machine was too small to try.
+    Which memory is asked of matters: a 12 GB card that is 97% full is not the
+    machine's RAM being short, and the machine's free RAM says nothing about a
+    transcription that OOMs on the GPU. The two refusals want different answers — a
+    model too big for the card is the wrong `model=`, a part too big is the wrong
+    `SUBTITLER_CHUNK_MINS` — so the message says which one happened.
     """
-    need, free = stt_ram(model_size), mem_available_gb()
-    gpu = same_device(device, "cuda")
-    where = "the GPU" if gpu else "RAM"
-    # system RAM is only the figure when the memory that failed is system RAM: on the
-    # GPU it says nothing about the VRAM that is left
-    have = f", and the machine has {free:.1f} GB free" if free is not None and not gpu else ""
+    need = stt_ram(model_size)
+    smaller = ", ".join(m for m in STT_NAMES if m != model_size) or "none smaller to offer"
+    if same_device(device, "cuda"):
+        free = vram_free_gb()
+        here = f", {free:.1f} GB of the card is free right now" if free is not None else ""
+        if part_secs:
+            why = (f"the part it was working on was {part_secs / 60:.0f} min long, and "
+                   f"its activations are what did not fit: SUBTITLER_CHUNK_MINS (now "
+                   f"{CHUNK_MINS:g}) cuts the recording into shorter parts")
+        else:
+            why = ("the weights themselves did not fit on the card: something else is "
+                   "holding it — the translator container while a translation runs, or "
+                   "a transcription this process cached and has not let go of")
+        return (f"{model_size} ran out of the GPU: {cohere_id(model_size)} wants about "
+                f"{need} GB{here}. {why}; a smaller model is {smaller} "
+                f"(model= on the API)")
+    free = mem_available_gb()
+    have = f", and the machine has {free:.1f} GB free" if free is not None else ""
     spent = "ran out of" if already else "wants"
-    smaller = ", ".join(m for m in STT_NAMES if m != model_size)
     hint = (f" — the part it was working on was {part_secs / 60:.0f} min long, and "
             f"SUBTITLER_CHUNK_MINS (now {CHUNK_MINS:g}) cuts the recording into shorter "
             f"parts") if part_secs else ""
-    who = ("the translator container holds about 20 GB of it" if device and not gpu
-           else "torch says what is left of the VRAM in the error above")
-    return (f"{model_size} {spent} {where}: {cohere_id(model_size)} wants about {need} GB"
-            f"{have}, and {who}. The recording is processed in parts so that its "
-            f"activations stay small{hint}; a smaller model is "
-            f"{smaller or 'none smaller to offer'}")
+    return (f"{model_size} {spent} RAM: {cohere_id(model_size)} wants about {need} GB"
+            f"{have}. The translator container, when a translation is running, holds "
+            f"about 20 GB of it. The recording is processed in parts so that its "
+            f"activations stay small{hint}; a smaller model is {smaller} "
+            f"(model= on the API)")
 
 
 def preflight(model_size: str, device: str) -> None:
     """Refuse a model the machine plainly cannot hold, before the load starts.
 
-    Only about the device the weights would go to: a run aimed at the GPU has to be
-    asked of the VRAM, and this is the wrong process to ask that from (the translator
-    and the transcriber are not the only things on the card). The GPU path finds out by
-    trying, and `out_of_memory` says what torch answered.
+    Both devices are asked about their own memory: system RAM for the CPU path, and the
+    card for the GPU one, because a 12 GB card that someone else has filled is what
+    killed the 2026-12-17 movie — the weights never reached the card, and the only
+    advice that came out was about the length of a part.
 
     Better a job that says no in one line than a container the OOM killer stops halfway
     through: a killed worker drops the websocket the page is watching and every running
     job with it (2026-12-17, on a full-length movie)."""
     need, free = stt_ram(model_size), mem_available_gb()
-    if same_device(device, "cuda") or free is None or need == 0 or free >= need:
+    if same_device(device, "cuda"):
+        vram = vram_free_gb()
+        if need and vram is not None and vram < need:
+            raise OutOfMemory(out_of_memory(model_size, device)
+                              + " — asked before the weights were loaded, so nothing "
+                                "was spent: free the card (the translator, or the "
+                                "transcription before this one) and try again")
         return
-    raise RuntimeError(out_of_memory(model_size, "cpu")
-                       + " — asked before the model was loaded, so nothing was spent")
+    if free is None or need == 0 or free >= need:
+        return
+    raise OutOfMemory(out_of_memory(model_size, "cpu")
+                      + " — asked before the model was loaded, so nothing was spent")
 
 
 def load_cohere(model_size: str, device: str | None = None):
@@ -280,6 +332,10 @@ def load_cohere(model_size: str, device: str | None = None):
         # third value is the device the weights are actually on, not the one asked for
         model, processor, used = _COHERE_CACHE[key]
         return model, processor, used, "cached"
+    if _COHERE_CACHE:
+        # another size is resident: two STT models on a 12 GB card is one too many, and
+        # the one that is not being asked for has nowhere to go but down
+        release()
 
     repo = cohere_id(model_size)
     preflight(model_size, device)
@@ -302,10 +358,13 @@ def load_cohere(model_size: str, device: str | None = None):
         model = load(dtype, device)
         processor = AutoProcessor.from_pretrained(repo)
     except MemoryError as e:
-        raise RuntimeError(out_of_memory(model_size, device, True)) from e
+        raise OutOfMemory(out_of_memory(model_size, device, True)) from e
     except Exception as e:
         if is_out_of_memory(e):
-            raise RuntimeError(out_of_memory(model_size, device, True)) from e
+            # the card, not the recording: the weights never arrived, so a part that was
+            # too long would be the wrong thing to blame. torch's own line is kept, as it
+            # is the one that names how much VRAM was left
+            raise OutOfMemory(f"{out_of_memory(model_size, device)} — torch: {e}") from e
         if not same_device(device, "cuda"):
             raise RuntimeError(f"could not load {repo}: {e} — {MODEL_DOWNLOAD_HINT}") from e
         device, dtype = "cpu", torch.float32
@@ -606,9 +665,18 @@ def run_part(audio: Path, n: int, start: float, end: float, engine, progress,
                 progress(start + done, total)
         return [(start, engine(part, at))]
     except Exception as e:
-        if not is_out_of_memory(e) or depth >= MAX_PART_HALVES or end - start < 60:
-            raise RuntimeError(out_of_memory(model_of(engine), device_of(engine), True,
-                                             end - start)) from e
+        if isinstance(e, OutOfMemory) and e.part_secs is None:
+            # a refusal that already explains itself — the weights did not fit, or the
+            # card was full before the load — is the wrong model for the card, not a
+            # part that was too long: cutting it in half would only delay the answer
+            raise
+        if not is_out_of_memory(e):
+            raise
+        if depth >= MAX_PART_HALVES or end - start < 60:
+            if isinstance(e, OutOfMemory):
+                raise
+            raise OutOfMemory(out_of_memory(model_of(engine), device_of(engine), True,
+                                            end - start), end - start) from e
         mid = (start + end) / 2
         return (run_part(audio, n, start, mid, engine, progress, total, depth + 1)
                 + run_part(audio, n, mid, end, engine, progress, total, depth + 1))

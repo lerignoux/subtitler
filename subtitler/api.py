@@ -36,7 +36,7 @@ from .config import (AUDIO_LANGS, CHUNK_MINS, INPUT_DIRS,
 from .media import check_tools
 from .pipeline import run
 from .transcribe import (cohere_ready, default_model, stt_backend_status,
-                         transformers_version, weights_dir)
+                         transformers_version, vram_free_gb, weights_dir)
 # the module, not the names: a job asks the translator through one door, and the tests
 # (and a stubbed-out translator) replace what happens behind it
 from . import translate as tr_mod
@@ -86,7 +86,10 @@ def health():
             # what a job would have to fit into: the STT models answer their own needs
             # in `stt_models[].ram`, and this is the machine's answer right now
             "memory": {"available_gb": mem_available_gb()},
-            "cuda": {"ok": gpu_ok, "reason": gpu_reason},
+            "cuda": {"ok": gpu_ok, "reason": gpu_reason,
+                     # the number the OOM message needed: who has the card, and how much
+                     # is left for the weights. None when there is no card to ask
+                     "free_gb": vram_free_gb()},
             "models": [m["model"] for m in stt_models()],
             "stt_models": stt_models(),
             "default_model": default_model(), "audio_languages": AUDIO_LANGS,
@@ -265,12 +268,16 @@ def _oom(job_id: str, e: BaseException) -> bool:
     can't allocate memory`) is true but not something to act on, and the number one
     thing a person needs is which process is holding the RAM — the translator container,
     20 GB of it, on a box that also wants it for the STT weights.
+
+    An `OutOfMemory` carries its own advice already (which device, how much was free,
+    which model to ask for instead), so it is kept rather than replaced.
     """
-    from .transcribe import is_out_of_memory, out_of_memory      # torch, only when asked
+    from .transcribe import (OutOfMemory, is_out_of_memory, out_of_memory)
     if not is_out_of_memory(e):
         return False
-    JOBS[job_id]["message"] = out_of_memory(
-        JOBS[job_id].get("model") or default_model(), detect_device())
+    if not isinstance(e, OutOfMemory):
+        JOBS[job_id]["message"] = out_of_memory(
+            JOBS[job_id].get("model") or default_model(), detect_device())
     return True
 
 

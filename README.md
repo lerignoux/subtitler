@@ -369,7 +369,7 @@ The rules are a JSON document, `subtitler/corrections.json`, and it ships in the
 ```json
 {
   "rules": [
-    {"note": "an em dash where a comma belongs", "find": "—", "replace": ","},
+    {"note": "an em dash, spaces or not", "find": "[ \\t]*—[ \\t]*", "replace": ", ", "regex": true},
     {"note": "hesitations", "find": "(?i)\\buh\\b[,;.]*\\s*", "replace": "", "regex": true},
     {"find": "\\s+([,;.!?])", "replace": "$1", "regex": true},
     {"find": "\\s{2,}", "replace": " ", "regex": true}

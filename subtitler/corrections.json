@@ -2,9 +2,10 @@
   "about": "The corrections that ship with the image: the recogniser's own habits, fixed before the cues go anywhere. This file is never written to: the page's editor keeps its copy in your browser and sends it with each job. Order matters: the last rules are the cleanup the earlier ones leave behind.",
   "rules": [
     {
-      "note": "an em dash where a comma belongs. The recognisers put them everywhere, and the subtitle reads like a novel nobody wrote.",
-      "find": "—",
-      "replace": ","
+      "note": "an em dash where a comma belongs, with or without the spaces the recogniser chose not to leave. The recognisers put them everywhere, and the subtitle reads like a novel nobody wrote.",
+      "find": "[ \\t]*—[ \\t]*",
+      "replace": ", ",
+      "regex": true
     },
     {
       "note": "hesitations: `uh`, `uh,`, `uh.`. The word boundary keeps murmur, huh and Bahamas. Capital at the start of a cue, too.",

@@ -29,6 +29,19 @@ def test_the_em_dash_a_recogniser_leaves_becomes_a_comma():
     assert text == "Non pas un échec total, mais presque."
 
 
+def test_an_em_dash_with_no_room_around_it_keeps_the_room_a_comma_needs():
+    """`word—word` is the recogniser writing fast, not the writer: the comma that replaces
+    the dash still has to read as one, which means a space after it. The rule that took the
+    dash out of the way on its own left the two words glued to the comma."""
+    text, _ = apply("Le modèle LaBan—Macron a répondu.", corr.default_text())
+    assert text == "Le modèle LaBan, Macron a répondu."
+
+
+def test_an_em_dash_at_the_end_or_start_of_a_cue_leaves_no_space_behind():
+    text, _ = apply("une fin—", corr.default_text())
+    assert text == "une fin,"
+
+
 def test_the_hesitation_is_gone_and_the_spacing_survives_it():
     """The word goes, and the spaces it was sitting between do not multiply."""
     text, _ = apply("uh, it is what uh, it is", corr.default_text())

@@ -95,7 +95,7 @@ $('#form').addEventListener('submit', async (e) => {
     const job = await followJob(job_id);
     render(job);
     if (wasm) await browserStep(job, file);
-    else serverStep(job, mode);
+    else if (mode !== 'none') serverStep(job, mode);
   } catch (err) {
     show('#error');
     $('#error').textContent = String(err);

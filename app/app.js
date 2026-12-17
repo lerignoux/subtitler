@@ -160,10 +160,10 @@ $('#form').addEventListener('submit', async (e) => {
 
   setBusy(true);
   hide('#result'); hide('#browser'); hide('#error');
-  show('#jobrow'); show('#jobstatus');
+  show('#bar'); show('#jobstatus');
   $('#bar').value = 0;
-  // the ask is one click deep, not a word: the cross is disabled while it is in flight,
-  // and the status line under the bar already says "cancelling" in the server's own words
+  // a running job is the only state in which there is something to stop: the cross is
+  // red and clickable here, greyed and disabled the rest of the time
   const cross = $('#cancel');
   cross.disabled = false;
   cross.title = 'Cancel this job';
@@ -215,7 +215,11 @@ $('#form').addEventListener('submit', async (e) => {
   } finally {
     running = null;
     setBusy(false);
-    hide('#jobrow'); hide('#jobstatus');
+    hide('#bar'); hide('#jobstatus');
+    // back to nothing to stop: the cross stays on the page so the control is not a
+    // mystery that appears in one layout and not the next
+    $('#cancel').disabled = true;
+    $('#cancel').title = 'nothing is running';
   }
 });
 

@@ -72,8 +72,14 @@
     </div>
 
     <button type="submit" id="go">Transcribe</button>
-    <progress id="bar" max="100" value="0" hidden></progress>
-    <button type="button" id="cancel" hidden>Cancel</button>
+    <div class="jobrow" id="jobrow" hidden>
+      <progress id="bar" max="100" value="0"></progress>
+      <button type="button" id="cancel" class="stop" title="Cancel this job"
+              aria-label="Cancel this job">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+             stroke-linecap="round" role="img" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18"/></svg>
+      </button>
+    </div>
     <p id="jobstatus" hidden></p>
   </form>
 

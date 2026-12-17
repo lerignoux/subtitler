@@ -160,10 +160,13 @@ $('#form').addEventListener('submit', async (e) => {
 
   setBusy(true);
   hide('#result'); hide('#browser'); hide('#error');
-  show('#bar'); show('#jobstatus'); show('#cancel');
+  show('#jobrow'); show('#jobstatus');
   $('#bar').value = 0;
-  $('#cancel').disabled = false;
-  $('#cancel').textContent = 'Cancel';
+  // the ask is one click deep, not a word: the cross is disabled while it is in flight,
+  // and the status line under the bar already says "cancelling" in the server's own words
+  const cross = $('#cancel');
+  cross.disabled = false;
+  cross.title = 'Cancel this job';
 
   try {
     const maxUpload = health?.max_upload || LOCAL_EXTRACT_LIMIT;
@@ -212,7 +215,7 @@ $('#form').addEventListener('submit', async (e) => {
   } finally {
     running = null;
     setBusy(false);
-    hide('#bar'); hide('#jobstatus'); hide('#cancel');
+    hide('#jobrow'); hide('#jobstatus');
   }
 });
 
@@ -223,7 +226,7 @@ $('#cancel').addEventListener('click', async () => {
   // the button says what it is doing before the server does: a job stops at its next
   // checkpoint, so "cancelled" can be a second or two after the click
   $('#cancel').disabled = true;
-  $('#cancel').textContent = 'Cancelling…';
+  $('#cancel').title = 'cancelling: waiting for its checkpoint';
   try {
     const job = await cancelJob(fetch, running);
     // the server's own words: "cancelling" while it stops at its checkpoint, and the

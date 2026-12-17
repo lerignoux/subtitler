@@ -324,8 +324,8 @@ so the bar has no hole in it. The bar only ever moves up.
 
 ### Stopping a job
 
-`POST /api/jobs/<id>/cancel` asks a running job to stop, and the page has a **Cancel**
-button next to the progress bar that posts it. A job is asked, not killed: a part being
+`POST /api/jobs/<id>/cancel` asks a running job to stop, and the page posts it from a red
+cross at the right end of the progress bar. A job is asked, not killed: a part being
 transcribed is inside `generate()` and no part of a transcription can be interrupted
 mid-word, so the stop lands at the next checkpoint — the next part of a recording, the
 next cue of a translation — and the status goes `cancelling` then `cancelled`.

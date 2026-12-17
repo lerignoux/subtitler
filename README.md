@@ -3,8 +3,8 @@
 Local video/audio → subtitles. Upload to your own server for speech-to-text,
 then do the video work **in the browser** with FFmpeg.wasm.
 
-Created with Qwen 3.8 flash. The code, the docs and the troubleshooting notes were
-written with it, under a person who read them; the page's footer says the same.
+Created with Qwen 3.8 flash next. The code, the docs and the troubleshooting notes
+were written with it, under a person who read them; the page's footer says the same.
 
 ```
 ┌──────────────────────────┐   opus  ┌────────────────────────┐

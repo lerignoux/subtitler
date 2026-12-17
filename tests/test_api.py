@@ -421,7 +421,7 @@ def test_the_page_states_what_it_is(client):
     link is where an issue goes, the license badge is the only claim the repo makes."""
     page = client.get("/").text
     assert 'href="https://github.com/lerignoux/subtitler"' in page
-    assert "Created with Qwen 3.8 flash" in page
+    assert "Created with Qwen 3.8 flash next" in page
     assert 'title="GPL-3.0 license"' in page
     # the marks take the footer's colour through currentColor: pasting an icon back from
     # simpleicons.org brings its own fill (#181717), which is invisible on this page

@@ -8,8 +8,10 @@ from pathlib import Path
 # Cohere Transcribe 2 is also the forced aligner, so a transcript can be timed
 # against audio it already has.
 STT_MODELS = {
-    "cohere-transcribe-2.0": "2B parameters, best accuracy (~9GB of RAM in bf16)",
-    "cohere-transcribe-2.0-nano": "~1B parameters, the CPU-friendly one (~2GB of RAM)",
+    # `ram` is what the weights and one batch want at once, in GB: a job that cannot
+    # have it is refused before the model is loaded, not OOM-killed halfway through
+    "cohere-transcribe-2.0": {"why": "2B parameters, best accuracy", "ram": 9},
+    "cohere-transcribe-2.0-nano": {"why": "~1B parameters, the CPU-friendly one", "ram": 2},
 }
 DEFAULT_MODEL = "cohere-transcribe-2.0"
 
@@ -17,7 +19,32 @@ DEFAULT_MODEL = "cohere-transcribe-2.0"
 def stt_models() -> list[dict]:
     """Every STT model on offer, with the engine that loads it and the line the UI
     shows under the name."""
-    return [{"model": m, "engine": "cohere", "why": why} for m, why in STT_MODELS.items()]
+    return [{"model": m, "engine": "cohere", "why": v["why"], "ram": v["ram"]}
+            for m, v in STT_MODELS.items()]
+
+
+def stt_ram(model_size: str) -> int:
+    """GB a job needs to hold `model_size` and one batch. 0 for an unknown name, which
+    is `stt_model`'s error to give, not this function's."""
+    return STT_MODELS.get(model_size, {}).get("ram", 0)
+
+
+def mem_available_gb() -> float | None:
+    """GB of RAM the kernel would give a new allocation, or None when it will not say.
+
+    MemAvailable, not MemFree: it discounts what the page cache gives back under
+    pressure, which is the number that matters when the question is "can this model
+    load". /proc/meminfo is Linux, so a mac or a windows box answers None and the
+    caller runs the job without a preflight.
+    """
+    try:
+        with open("/proc/meminfo") as fh:
+            for line in fh:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) / 1024 / 1024
+    except OSError:
+        return None
+    return None
 
 
 def stt_model(name: str | None) -> str:

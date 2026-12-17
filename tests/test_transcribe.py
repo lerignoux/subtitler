@@ -216,6 +216,7 @@ def _load_cohere_with_fakes(monkeypatch, moves: bool):
     monkeypatch.setattr(transcribe, "cohere_ready", lambda: True)
     monkeypatch.setattr(transcribe, "stt_backend_status", lambda: (True, "stub"))
     monkeypatch.setattr(transcribe, "detect_device", lambda: "cpu")
+    monkeypatch.setattr(transcribe, "preflight", lambda size: None)   # about devices, not RAM
     return calls, transcribe.load_cohere("cohere-transcribe-2.0", "cuda")
 
 

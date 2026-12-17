@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import (CHUNK_MINS, DEFAULT_MODEL, MODEL_DOWNLOAD_HINT, detect_device, stt_model)
+from .config import (CHUNK_MINS, DEFAULT_MODEL, MODEL_DOWNLOAD_HINT, detect_device,
+                     mem_available_gb, stt_model, stt_ram)
 from .media import (audio_duration, energy_profile, part_path, quiet_cuts, slice_audio)
 
 # (model, device) -> (model, processor, device the weights are actually on)
@@ -157,6 +158,61 @@ def transformers_version() -> str:
         return f"{e} (installed but not importable)"
 
 
+# what torch and the allocator say when RAM or VRAM is gone, against every one
+_OOM = ("out of memory", "bad_alloc", "cannot allocate", "DefaultCPUAllocator")
+
+
+STT_NAMES = ("cohere-transcribe-2.0", "cohere-transcribe-2.0-nano")
+
+
+def is_out_of_memory(e: BaseException) -> bool:
+    """Did this exception run out of memory, in the way that kills a worker?
+
+    torch raises `torch.cuda.OutOfMemoryError` for VRAM, which is a subclass of
+    RuntimeError, and the CPU allocator dies as a bare `MemoryError` or a C++
+    `bad_alloc` that arrives as an Exception with one of these words in it.
+    """
+    if isinstance(e, MemoryError):
+        return True                       # the allocator said no, in as many words
+    text = f"{type(e).__name__}: {e}".lower()
+    return any(w in text for w in _OOM)
+
+
+def out_of_memory(model_size: str, device: str, already: bool = False) -> str:
+    """Why the job will not fit, said far enough to act on.
+
+    The machine's free RAM is asked at the moment of the failure: a translator
+    container holding 20 GB is the usual reason a transcription has nowhere to go, and
+    naming it beats a stack trace that stops at `MemoryError`. `already` tells whether
+    the model was loaded and failed, or whether the machine was too small to try.
+    """
+    need, free = stt_ram(model_size), mem_available_gb()
+    gpu = same_device(device, "cuda")
+    where = "the GPU" if gpu else "RAM"
+    # system RAM is only the figure when the memory that failed is system RAM: on the
+    # GPU it says nothing about the VRAM that is left
+    have = f", and the machine has {free:.1f} GB free" if free is not None and not gpu else ""
+    spent = "ran out of" if already else "wants"
+    smaller = ", ".join(m for m in STT_NAMES if m != model_size)
+    return (f"{model_size} {spent} {where}: {cohere_id(model_size)} needs about {need} GB"
+            f"{have}. Something else is holding the memory — the translator container "
+            f"does, and it is worth about 20 GB. Stop it, or pick a smaller model: "
+            f"{smaller or 'none smaller to offer'}")
+
+
+def preflight(model_size: str) -> None:
+    """Refuse a model the machine plainly cannot hold, before the load starts.
+
+    Better a job that says no in one line than a container the OOM killer stops halfway
+    through: a killed worker drops the websocket the page is watching and every running
+    job with it (2026-12-17, on a full-length movie)."""
+    need, free = stt_ram(model_size), mem_available_gb()
+    if free is None or need == 0 or free >= need:
+        return
+    raise RuntimeError(out_of_memory(model_size, "cpu")
+                       + " — asked before the model was loaded, so nothing was spent")
+
+
 def load_cohere(model_size: str, device: str | None = None):
     """Return (model, processor, device, dtype_note). CPU by default: the nano runs
     87s of audio in under 30s on 8 cores, and the GPU is worth its RAM elsewhere."""
@@ -196,6 +252,7 @@ def load_cohere(model_size: str, device: str | None = None):
         return model, processor, used, "cached"
 
     repo = cohere_id(model_size)
+    preflight(model_size)
     # same_device, not ==: `cuda:0` is a request for the GPU too
     dtype = torch.bfloat16 if same_device(device, "cuda") else torch.float32
 
@@ -214,7 +271,11 @@ def load_cohere(model_size: str, device: str | None = None):
     try:
         model = load(dtype, device)
         processor = AutoProcessor.from_pretrained(repo)
+    except MemoryError as e:
+        raise RuntimeError(out_of_memory(model_size, device, True)) from e
     except Exception as e:
+        if is_out_of_memory(e):
+            raise RuntimeError(out_of_memory(model_size, device, True)) from e
         if not same_device(device, "cuda"):
             raise RuntimeError(f"could not load {repo}: {e} — {MODEL_DOWNLOAD_HINT}") from e
         device, dtype = "cpu", torch.float32

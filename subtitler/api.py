@@ -31,7 +31,8 @@ from . import __version__
 from . import gguf
 from .config import (AUDIO_LANGS, CHUNK_MINS, INPUT_DIRS,
                      MAX_UPLOAD_BYTES, SUB_LANGS,
-                     cuda_status, detect_device, font_for, stt_model, stt_models)
+                     cuda_status, detect_device, font_for, mem_available_gb, stt_model,
+                     stt_models)
 from .media import check_tools
 from .pipeline import run
 from .transcribe import (cohere_ready, default_model, stt_backend_status,
@@ -81,6 +82,9 @@ def health():
             "has an older transformers, or one that cannot be imported)")
     return {"ok": True, "version": __version__, "device": dev,
             "ffmpeg": {"ok": ffmpeg_ok, "error": ffmpeg_error},
+            # what a job would have to fit into: the STT models answer their own needs
+            # in `stt_models[].ram`, and this is the machine's answer right now
+            "memory": {"available_gb": mem_available_gb()},
             "cuda": {"ok": gpu_ok, "reason": gpu_reason},
             "models": [m["model"] for m in stt_models()],
             "stt_models": stt_models(),
@@ -169,7 +173,7 @@ def transcribe_endpoint(
                 f.write(chunk)
 
     JOBS[job_id] = {"status": "queued", "progress": 0.0, "message": "queued",
-                    "source": src.name, "started": time.time()}
+                    "source": src.name, "model": model, "started": time.time()}
     background.add_task(
         _execute, job_id, src, where, model, language or "auto", sub_lang or None,
         [x.strip() for x in formats.split(",") if x.strip()],
@@ -232,8 +236,43 @@ def _execute(job_id: str, src: Path, out_dir: Path, model: str, language: str,
                   progress=_progress_cb(job_id), stage=_stage_cb(job_id), **mt)
     except Exception as e:
         job.update(status="error", message=str(e))
+        if _oom(job_id, e):
+            _stop_container()
         return
     job.update(status="done", progress=100.0, message="done", result=res.as_dict())
+
+
+def _oom(job_id: str, e: BaseException) -> bool:
+    """Should this exception be read as the machine running out of memory?
+
+    The message is rewritten when it is: what the allocator says (`DefaultCPUAllocator:
+    can't allocate memory`) is true but not something to act on, and the number one
+    thing a person needs is which process is holding the RAM — the translator container,
+    20 GB of it, on a box that also wants it for the STT weights.
+    """
+    from .transcribe import is_out_of_memory, out_of_memory      # torch, only when asked
+    if not is_out_of_memory(e):
+        return False
+    JOBS[job_id]["message"] = out_of_memory(
+        JOBS[job_id].get("model") or default_model(), detect_device())
+    return True
+
+
+# the page polls the job, so it has to be given the answer before the exit lands
+EXIT_AFTER_OOM = 3.0
+
+
+def _stop_container() -> None:
+    """Stop this process after an out-of-memory job.
+
+    An allocator that said no once leaves torch holding what it can, and the next job on
+    the same process digs deeper: the container that OOM-killed halfway through a
+    transcription took the job, the websocket and the queue with it (2026-12-17). The
+    compose restart policy is what turns this into a clean container instead.
+    """
+    import signal
+    import threading
+    threading.Timer(EXIT_AFTER_OOM, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
 
 
 def _stage_cb(job_id: str):

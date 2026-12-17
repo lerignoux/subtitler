@@ -1,5 +1,6 @@
 import { extractAudio, processVideo } from '/ffmpeg-client.js';
 import { extractLocally, isAudioOnly, TOO_BIG, LOCAL_EXTRACT_LIMIT } from '/ffmpeg-ops.js';
+import { GONE, LOST, POLL_TRIES } from '/jobs.js';
 
 const $ = (s) => document.querySelector(s);
 let health = null;
@@ -142,9 +143,25 @@ function followJob(id) {
     }
 
     (async () => {
+      // The poll is the fallback, so it has to say what its own failure means: a job
+      // whose server answers nothing is a dead container, not a slow one, and the page
+      // that keeps retrying every 1.5s looks like the transcription is what hangs.
+      let tries = 0;
       for (;;) {
         if (settled || socketAlive) return;
-        const job = await (await fetch(`/api/jobs/${id}`)).json();
+        let job;
+        try {
+          const res = await fetch(`/api/jobs/${id}`);
+          if (res.status === 404) return settle(reject, new Error(LOST(id)));
+          job = await res.json();
+          tries = 0;
+        } catch (err) {
+          if (++tries >= POLL_TRIES) return settle(reject, new Error(GONE(err)));
+          $('#jobstatus').textContent = `the server did not answer (${err.message}), `
+            + `trying again (${tries} of ${POLL_TRIES})…`;
+          await new Promise((r) => setTimeout(r, 3000));
+          continue;
+        }
         if (settled || socketAlive) return;
         if (job.status === 'done') return settle(resolve, job);
         if (job.status === 'error') return settle(reject, new Error(job.message));

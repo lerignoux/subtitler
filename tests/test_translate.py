@@ -404,6 +404,27 @@ def test_a_clean_cue_is_not_asked_twice(monkeypatch):
     assert len(calls) == 1
 
 
+def test_a_translation_stops_at_the_next_cue_when_asked(monkeypatch):
+    """The page has a Cancel next to the progress bar, and a 2 h movie is hundreds of
+    cues: the ask has to be heard at the next one, not at the end of the run."""
+    from subtitler.cancel import Asked, Cancelled
+
+    asked = Asked()
+    calls = []
+
+    def chatty(prompt_text, lang=None):
+        calls.append(prompt_text)
+        asked.ask()                      # the page pressed Cancel during cue 1
+        return "Bonjour le monde."
+
+    monkeypatch.setattr(translate, "_chat", chatty)
+    translate.configure(backend="http://llama:8080")
+    segs = [Segment(0, 1, "Hello there"), Segment(1, 2, "General Kenobi")]
+    with pytest.raises(Cancelled):
+        translate.translate(segs, "en", "fr", cancel=asked)
+    assert len(calls) == 1
+
+
 def test_a_translator_echoing_its_instruction_says_so(monkeypatch):
     _serve(monkeypatch, reply="Voici la traduction en français :")
     with pytest.raises(RuntimeError):

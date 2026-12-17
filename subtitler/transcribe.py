@@ -596,7 +596,7 @@ def transcribe_cohere(audio: Path, model_size: str, language: str = "auto",
 
 
 def transcribe(audio: Path, model_size: str = DEFAULT_MODEL, language: str = "auto",
-               device: str | None = None, progress=None) -> Transcript:
+               device: str | None = None, progress=None, cancel=None) -> Transcript:
     """Run STT on a wav file, one sitting at a time when it is short enough.
 
     `language`: ISO code or 'auto'; the transcript is always verbatim in the audio's
@@ -604,6 +604,9 @@ def transcribe(audio: Path, model_size: str = DEFAULT_MODEL, language: str = "au
 
     A long recording is cut at a silence and gone through part by part, then joined
     back together: `transcribe_in_parts`.
+
+    `cancel` asks the job to stop between two parts: a part in `generate()` is not
+    interruptible, which is how the parts came to be the size they are.
     """
     model = stt_model(model_size)      # a whisper name is an error that says what to use
 
@@ -616,12 +619,12 @@ def transcribe(audio: Path, model_size: str = DEFAULT_MODEL, language: str = "au
         block_secs, levels = energy_profile(audio)
         cuts = quiet_cuts(total, levels, block_secs, CHUNK_MINS * 60)
         if cuts:
-            return transcribe_in_parts(audio, total, cuts, engine, progress)
+            return transcribe_in_parts(audio, total, cuts, engine, progress, cancel)
     return engine(audio, progress)
 
 
 def transcribe_in_parts(audio: Path, total: float, cuts: list[float], engine,
-                        progress=None) -> Transcript:
+                        progress=None, cancel=None) -> Transcript:
     """One part at a time, each cut made in a silence, and the clock put back after.
 
     The parts are cut from the wav with ffmpeg rather than in memory so the machine
@@ -633,12 +636,17 @@ def transcribe_in_parts(audio: Path, total: float, cuts: list[float], engine,
     parts = []
     for n in range(len(bounds) - 1):
         start, end = bounds[n], bounds[n + 1]
+        if cancel:
+            # the one place a running transcription can be stopped: nothing of this part
+            # is started, and what was done before it is what gets thrown away
+            cancel.check(f"before part {n + 1} of {len(bounds) - 1}")
         # say so before the part starts, not only when it is over: a 30 minute part of
         # a 2 h movie is minutes of silence at 0%, which is how a full-length job looked
         # stuck (2026-12-17)
         if progress:
             progress(start, total)
-        parts.extend(run_part(audio, n, start, end, engine, progress, total))
+        parts.extend(run_part(audio, n, start, end, engine, progress, total,
+                              cancel=cancel))
         if progress:
             progress(end, total)
     return merge_parts(parts)
@@ -648,7 +656,7 @@ MAX_PART_HALVES = 3
 
 
 def run_part(audio: Path, n: int, start: float, end: float, engine, progress,
-             total: float, depth: int = 0) -> list[tuple[float, Transcript]]:
+             total: float, depth: int = 0, cancel=None) -> list[tuple[float, Transcript]]:
     """One part, cut in half and retried if the device could not hold it.
 
     The length of a part is what its activations are made of, so an out-of-memory is
@@ -658,7 +666,7 @@ def run_part(audio: Path, n: int, start: float, end: float, engine, progress,
     says when the guess was wrong.
     """
     part = part_path(audio, n)
-    slice_audio(audio, start, end, part)
+    slice_audio(audio, start, end, part, cancel=cancel)
     try:
         def at(done: float, _total: float, start=start) -> None:
             if progress:
@@ -678,8 +686,8 @@ def run_part(audio: Path, n: int, start: float, end: float, engine, progress,
             raise OutOfMemory(out_of_memory(model_of(engine), device_of(engine), True,
                                             end - start), end - start) from e
         mid = (start + end) / 2
-        return (run_part(audio, n, start, mid, engine, progress, total, depth + 1)
-                + run_part(audio, n, mid, end, engine, progress, total, depth + 1))
+        return (run_part(audio, n, start, mid, engine, progress, total, depth + 1, cancel)
+                + run_part(audio, n, mid, end, engine, progress, total, depth + 1, cancel))
     finally:
         part.unlink(missing_ok=True)
 

@@ -298,6 +298,24 @@ nginx has to be told to let the upgrade through:
 Without those lines nothing is broken, just noisier: the UI polls `/api/jobs/<id>`
 every 1.5 s, which is what it used to do (at 800 ms) before the socket existed.
 
+### Stopping a job
+
+`POST /api/jobs/<id>/cancel` asks a running job to stop, and the page has a **Cancel**
+button next to the progress bar that posts it. A job is asked, not killed: a part being
+transcribed is inside `generate()` and no part of a transcription can be interrupted
+mid-word, so the stop lands at the next checkpoint — the next part of a recording, the
+next cue of a translation — and the status goes `cancelling` then `cancelled`.
+
+The one thing that *can* be interrupted is an ffmpeg child process, and it is killed
+there and then: a burn of a 2 h movie would otherwise re-encode for an hour after
+anyone stopped caring about it.
+
+What the ask is really for is the memory. The 9 GB of STT weights go back to the card
+before anything else is said, and the translator's model is unloaded, which is the only
+reason a card that holds one of them can be used again while a job is half-done. Ask
+after the job finished and you get its final status back rather than an error: a page
+cannot tell a job it lost from one that finished a moment ago.
+
 ## Run without Docker
 
 ```bash

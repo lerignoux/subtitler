@@ -34,7 +34,7 @@ def stubs(monkeypatch):
                 progress(seg.end, tr.duration)
         return tr
 
-    def fake_translate(segments, src, tgt):
+    def fake_translate(segments, src, tgt, cancel=None):
         calls["translate"] = (src, tgt)
         return [Segment(s.start, s.end, s.text.upper()) for s in segments]
 
@@ -117,6 +117,36 @@ def test_the_card_is_handed_back_when_the_transcript_is_in(
     assert order == ["release"]
 
 
+def test_a_cancelled_run_hands_the_weights_back(sample_video, tmp_path, stubs, monkeypatch):
+    """The page has a Cancel next to the progress bar, and a job stopped between two
+    parts of a recording still holds its 9 GB on a 12 GB card: the next job's weights
+    would OOM loading them (2026-12-17). So the stop cleans up before it reports."""
+    from subtitler.cancel import Asked, Cancelled
+
+    def stopped(audio, **kwargs):
+        raise Cancelled("cancelled before part 3 of 8")
+
+    monkeypatch.setattr(pipeline, "transcribe", stopped)
+    with pytest.raises(Cancelled):
+        pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano",
+                     cancel=Asked())
+    assert "release" in stubs, "the transcriber was not freed"
+
+
+def test_a_job_asked_to_stop_earlier_does_not_read_the_file(sample_video, tmp_path, stubs):
+    """The earliest checkpoint there is: a job that was already cancelled never extracts
+    audio, never loads weights, and never writes a thing."""
+    from subtitler.cancel import Asked, Cancelled
+
+    asked = Asked()
+    asked.ask()
+    with pytest.raises(Cancelled):
+        pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano",
+                     cancel=asked)
+    assert stubs["transcribe"] == {}, "the run got further than it was asked to"
+    assert list(tmp_path.glob("*.srt")) == []
+
+
 def test_run_reports_progress(sample_video, tmp_path, stubs):
     seen = []
     pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano",
@@ -133,7 +163,8 @@ def test_run_reports_stages(sample_video, tmp_path, stubs):
 
 
 def test_run_reports_burn_stage(sample_video, tmp_path, stubs, monkeypatch):
-    monkeypatch.setattr(pipeline.burn_mod, "burn", lambda video, srt, out, style=None: out)
+    monkeypatch.setattr(pipeline.burn_mod, "burn",
+                        lambda video, srt, out, style=None, cancel=None: out)
     seen = []
     pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", burn_in=True, stage=seen.append)
     assert "burning subtitles" in seen
@@ -141,7 +172,7 @@ def test_run_reports_burn_stage(sample_video, tmp_path, stubs, monkeypatch):
 
 def test_run_burns_when_asked(sample_video, tmp_path, stubs, monkeypatch):
     monkeypatch.setattr(pipeline.burn_mod, "burn",
-                        lambda video, srt, out, style=None: out)
+                        lambda video, srt, out, style=None, cancel=None: out)
     res = pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano", burn_in=True)
     assert res.burned == tmp_path / "sample.subbed.mkv"
 

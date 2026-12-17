@@ -185,6 +185,26 @@ def test_a_full_card_refuses_before_the_weights_come_down(monkeypatch):
     assert exc.value.part_secs is None      # not the part's fault
 
 
+def test_a_recording_being_transcribed_can_be_stopped(monkeypatch):
+    """The one checkpoint a running transcription has: a part in `generate()` cannot be
+    interrupted, so the job stops at the next part, and the parts already done are what
+    gets thrown away rather than joined."""
+    from subtitler.cancel import Asked, Cancelled
+
+    asked = Asked()
+    asked.ask()
+    done = []
+
+    def engine(part, progress=None):
+        done.append(part)
+        raise AssertionError("a job asked to stop must not start another part")
+
+    with pytest.raises(Cancelled):
+        transcribe.transcribe_in_parts(Path("movie.wav"), 120.0, [60.0], engine,
+                                       cancel=asked)
+    assert done == []
+
+
 def test_a_card_that_is_free_enough_says_nothing(monkeypatch):
     monkeypatch.setattr(transcribe, "vram_free_gb", lambda: 11.0)
     transcribe.preflight("cohere-transcribe-2.0", "cuda")
@@ -200,7 +220,7 @@ def test_a_load_that_refused_is_not_treated_as_a_too_long_part(monkeypatch):
         raise transcribe.OutOfMemory("cohere-transcribe-2.0 ran out of the GPU", None)
 
     monkeypatch.setattr(transcribe, "slice_audio",
-                        lambda src, st, en, dst: dst.write_text("part"))
+                        lambda src, st, en, dst, cancel=None: dst.write_text("part"))
     audio = Path("movie.wav")
     with pytest.raises(transcribe.OutOfMemory) as exc:
         transcribe.run_part(audio, 0, 0.0, 31 * 60, engine, None, 31 * 60)
@@ -222,7 +242,7 @@ def test_a_part_too_big_for_the_device_is_cut_in_half(monkeypatch):
                                      model="m", device="cpu")
 
     monkeypatch.setattr(transcribe, "slice_audio",
-                        lambda src, s, e, dst: dst.write_text("part"))
+                        lambda src, s, e, dst, cancel=None: dst.write_text("part"))
     audio = Path("movie.wav")
     out = transcribe.run_part(audio, 0, 0.0, 120, engine, None, 120)
     assert len(out) == 2                      # the two halves, both processed

@@ -32,6 +32,7 @@ def client(tmp_path, monkeypatch):
     """API with the STT pipeline replaced by a stub that only writes an SRT."""
     monkeypatch.setattr(api, "JOBS_DIR", tmp_path / "jobs")
     monkeypatch.setattr(api, "JOBS", {})
+    monkeypatch.setattr(api, "_ASKED", {})
 
     monkeypatch.setattr(api, "run", fake_run)
     with TestClient(api.app) as test_client:
@@ -70,6 +71,48 @@ def test_the_translator_names_are_the_api_s_answer(client, monkeypatch):
                                                     "Hy-MT3-30B-A3B-Q4_K_M"])
     body = client.get("/api/health").json()
     assert body["mt_models"] == ["Hy-MT3-7B-Q4_K_M", "Hy-MT3-30B-A3B-Q4_K_M"]
+
+
+def test_a_running_job_can_be_asked_to_stop(client):
+    """The page puts a Cancel next to the progress bar, and the ask has to reach the
+    work rather than only pretty up the job entry: the flag the pipeline checks is the
+    one the endpoint sets."""
+    api.JOBS["run1"] = {"status": "running", "progress": 40.0, "message": "transcribing",
+                        "source": "movie.mkv", "model": "cohere-transcribe-2.0",
+                        "started": 0}
+    body = client.post("/api/jobs/run1/cancel").json()
+    assert body["status"] == "cancelling"
+    assert api._ASKED["run1"](), "nothing was asked of the work"
+    assert client.get("/api/jobs/run1").json()["status"] == "cancelling"
+
+
+def test_a_job_that_is_over_answers_a_cancel_like_anything_else(client):
+    """Too late is an answer, not an error: the page cannot tell a job it lost from one
+    that finished a moment ago, and a 400 would look like the cancel failed."""
+    api.JOBS["fin1"] = {"status": "done", "progress": 100.0, "message": "done",
+                        "source": "movie.mkv", "started": 0}
+    body = client.post("/api/jobs/fin1/cancel").json()
+    assert body["status"] == "done"
+
+
+def test_a_job_that_never_ran_has_nothing_to_stop(client):
+    assert client.post("/api/jobs/never/cancel").status_code == 404
+
+
+def test_a_cancelled_job_is_cancelled_and_not_an_error(client, monkeypatch):
+    """The stop is the answer the page asked for: `cancelled` in the status, not the
+    exception the pipeline raises to get there, and nothing half-written behind it."""
+    from subtitler.cancel import Cancelled
+
+    def stopped(src, out_dir=None, **kwargs):
+        raise Cancelled("cancelled before part 3 of 8")
+
+    monkeypatch.setattr(api, "run", stopped)
+    job_id = upload(client).json()["job_id"]
+    body = client.get(f"/api/jobs/{job_id}").json()
+    assert body["status"] == "cancelled"
+    assert "part 3 of 8" in body["message"]
+    assert "download" not in body
 
 
 def upload(client, name="movie.mkv", **data):

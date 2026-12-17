@@ -45,6 +45,19 @@ Part), segment (a Part of audio is not a Segment of text)
 The place a long recording is split, chosen at a silence so no Part boundary falls
 between two words of one sentence.
 
+**Checkpoint**:
+The one place a running Job can be stopped: between two Parts of a recording, between
+two Cues of a translation, before an ffmpeg child is started. Nothing inside
+`generate()` is interruptible, so a Job that is asked to stop stops there — and the
+weights it was holding go back to the card before the stop is reported.
+_Avoid_: cancel (that is the ask; the Checkpoint is where it lands)
+
+**Cancel**:
+The ask a client makes of a running Job (`POST /api/jobs/<id>/cancel`), answered at the
+next Checkpoint. A Job that was asked reads `cancelling`, then `cancelled`, which is an
+outcome rather than a failure — and the ffmpeg child, the one part that can be stopped
+outright, is killed where it stands.
+
 **Chunk**:
 The window of audio a single Engine call is given — one Part for a long recording, the
 whole recording for a short one. `SUBTITLER_CHUNK_MINS` is how big that window is.

@@ -17,11 +17,11 @@ class _Proc:
 def test_burn_uses_libass_filter_and_copies_audio(monkeypatch, tmp_path):
     seen = {}
 
-    def fake_run(cmd, **kwargs):
+    def fake_run(cmd, cancel=None):
         seen["cmd"] = cmd
         return _Proc()
 
-    monkeypatch.setattr(burn.subprocess, "run", fake_run)
+    monkeypatch.setattr(burn, "_run", fake_run)
     out = burn.burn(tmp_path / "in.mkv", tmp_path / "subs.srt", tmp_path / "out.mkv")
 
     cmd = seen["cmd"]
@@ -34,7 +34,7 @@ def test_burn_uses_libass_filter_and_copies_audio(monkeypatch, tmp_path):
 
 @needs_ffmpeg
 def test_burn_raises_on_ffmpeg_failure(monkeypatch, tmp_path):
-    monkeypatch.setattr(burn.subprocess, "run", lambda cmd, **kw: _Proc(1, "no fonts found"))
+    monkeypatch.setattr(burn, "_run", lambda cmd, cancel=None: _Proc(1, "no fonts found"))
     try:
         burn.burn(tmp_path / "in.mkv", tmp_path / "subs.srt", tmp_path / "out.mkv")
     except RuntimeError as e:

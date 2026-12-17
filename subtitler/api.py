@@ -29,6 +29,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from . import gguf
+from .cancel import Asked, Cancelled
 from .config import (AUDIO_LANGS, CHUNK_MINS, INPUT_DIRS,
                      MAX_UPLOAD_BYTES, SUB_LANGS,
                      cuda_status, detect_device, font_for, mem_available_gb, stt_model,
@@ -65,6 +66,10 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="subtitler", version=__version__, lifespan=lifespan)
 
 JOBS: dict[str, dict] = {}
+
+# The cancel flag of each running job, kept out of the job entry on purpose: that one is
+# what the API hands to clients, and a threading.Event is not JSON.
+_ASKED: dict[str, Asked] = {}
 JOBS_DIR = Path(os.environ.get("SUBTITLER_JOBS_DIR", ROOT / "jobs"))
 # the two video outputs a job can produce, named the way `download` names them
 VIDEO_KINDS = ("muxed", "burned")
@@ -192,6 +197,7 @@ def transcribe_endpoint(
 
     JOBS[job_id] = {"status": "queued", "progress": 0.0, "message": "queued",
                     "source": src.name, "model": model, "started": time.time()}
+    _ASKED[job_id] = Asked()
     background.add_task(
         _execute, job_id, src, where, model, language or "auto", sub_lang or None,
         [x.strip() for x in formats.split(",") if x.strip()],
@@ -252,13 +258,48 @@ def _execute(job_id: str, src: Path, out_dir: Path, model: str, language: str,
     try:
         res = run(src, out_dir=out_dir, model=model, audio_lang=language,
                   sub_lang=sub_lang, formats=formats,
-                  progress=_progress_cb(job_id), stage=_stage_cb(job_id), **mt)
+                  progress=_progress_cb(job_id), stage=_stage_cb(job_id),
+                  cancel=_ASKED.get(job_id), **mt)
+    except Cancelled as e:
+        # the page asked for this, and it is not a failure: the pipeline already handed
+        # the weights back on the way out, which is the part worth saying on a 12 GB
+        # card, and where the stop landed is what the checkpoint put in the exception
+        job["status"] = "cancelled"
+        job["message"] = (f"{e}: nothing was written, and the GPU was freed for the "
+                          "next job that wants it")
+        return
     except Exception as e:
         job.update(status="error", message=str(e))
         if _oom(job_id, e):
             _stop_container()
         return
     job.update(status="done", progress=100.0, message="done", result=res.as_dict())
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: str) -> dict:
+    """Ask a running job to stop, and hand back what it was holding.
+
+    Nothing can be stopped mid-word: a part being transcribed is inside `generate()`, and
+    the page that asked has to be told that. So the job is *asked*, and stops at its next
+    checkpoint — the next part of a recording, the next cue of a translation — while the
+    one thing that can be interrupted outright, an ffmpeg child process, is killed there
+    and then.
+
+    The memory is why the endpoint exists at all: the 9 GB of STT weights and the
+    translator's model belong to a job that stopped caring, and on this card there is
+    room for one of them.
+    """
+    entry = JOBS.get(job_id)
+    if not entry:
+        raise HTTPException(404, "unknown job")
+    if entry["status"] in ("done", "error", "cancelled", "cancelling"):
+        # asked too late rather than refused: the page cannot tell a job it lost from
+        # one that finished a moment ago
+        return {"job_id": job_id, "status": entry["status"], "message": entry["message"]}
+    _ASKED.setdefault(job_id, Asked()).ask()
+    entry.update(status="cancelling", message="cancelling: stopping at the next checkpoint")
+    return {"job_id": job_id, "status": entry["status"], "message": entry["message"]}
 
 
 def _oom(job_id: str, e: BaseException) -> bool:
@@ -371,7 +412,7 @@ async def job_ws(websocket: WebSocket, job_id: str) -> None:
                 return
             snap = _snapshot(job_id)
             await websocket.send_json(snap)
-            if snap["status"] in ("done", "error"):
+            if snap["status"] in ("done", "error", "cancelled"):
                 return
             await asyncio.sleep(0.5)
     except WebSocketDisconnect:

@@ -1,10 +1,11 @@
 import { extractAudio, processVideo } from '/ffmpeg-client.js';
 import { extractLocally, isAudioOnly, TOO_BIG, LOCAL_EXTRACT_LIMIT } from '/ffmpeg-ops.js';
-import { GONE, LOST, POLL_TRIES } from '/jobs.js';
+import { GONE, LOST, POLL_TRIES, CANCELLED, cancel as cancelJob } from '/jobs.js';
 
 const $ = (s) => document.querySelector(s);
 let health = null;
 let objectUrls = [];
+let running = null;   // the job this page asked the server to run, and can ask to stop
 
 // What the engine that loads each model is called, shown as the picker's group label.
 // The reason a model is worth picking goes in the option's title, so the choice is
@@ -58,8 +59,10 @@ $('#form').addEventListener('submit', async (e) => {
 
   setBusy(true);
   hide('#result'); hide('#browser'); hide('#error');
-  show('#bar'); show('#jobstatus');
+  show('#bar'); show('#jobstatus'); show('#cancel');
   $('#bar').value = 0;
+  $('#cancel').disabled = false;
+  $('#cancel').textContent = 'Cancel';
 
   try {
     const maxUpload = health?.max_upload || LOCAL_EXTRACT_LIMIT;
@@ -93,6 +96,7 @@ $('#form').addEventListener('submit', async (e) => {
     }
 
     const { job_id } = await (await fetch('/api/transcribe', { method: 'POST', body: fd })).json();
+    running = job_id;
     const job = await followJob(job_id);
     render(job);
     if (wasm) await browserStep(job, file);
@@ -101,8 +105,29 @@ $('#form').addEventListener('submit', async (e) => {
     show('#error');
     $('#error').textContent = String(err);
   } finally {
+    running = null;
     setBusy(false);
-    hide('#bar'); hide('#jobstatus');
+    hide('#bar'); hide('#jobstatus'); hide('#cancel');
+  }
+});
+
+/* ---- stop the job the page started ---- */
+
+$('#cancel').addEventListener('click', async () => {
+  if (!running) return;
+  // the button says what it is doing before the server does: a job stops at its next
+  // checkpoint, so "cancelled" can be a second or two after the click
+  $('#cancel').disabled = true;
+  $('#cancel').textContent = 'Cancelling…';
+  try {
+    const job = await cancelJob(fetch, running);
+    // the server's own words: "cancelling" while it stops at its checkpoint, and the
+    // outcome it already had if the ask arrived too late
+    $('#jobstatus').textContent = job.message;
+  } catch (err) {
+    // the job was over when the ask arrived, which is the same answer either way
+    show('#error');
+    $('#error').textContent = String(err.message || err);
   }
 });
 
@@ -137,6 +162,7 @@ function followJob(id) {
         const job = JSON.parse(ev.data);
         if (job.status === 'done') { ws.close(); settle(resolve, job); }
         else if (job.status === 'error') { ws.close(); settle(reject, new Error(job.message)); }
+        else if (job.status === 'cancelled') { ws.close(); settle(reject, new Error(CANCELLED)); }
         else paint(job);
       };
       ws.onerror = () => ws.close();
@@ -165,6 +191,7 @@ function followJob(id) {
         if (settled || socketAlive) return;
         if (job.status === 'done') return settle(resolve, job);
         if (job.status === 'error') return settle(reject, new Error(job.message));
+        if (job.status === 'cancelled') return settle(reject, new Error(CANCELLED));
         paint(job);
         await new Promise((r) => setTimeout(r, 1500));
       }

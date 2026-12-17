@@ -385,12 +385,16 @@ def _chat(prompt_text: str, lang: str | None = None) -> str:
     return _clean(_post(f"{_BACKEND}/v1/chat/completions", body)["choices"][0]["message"]["content"], lang)
 
 
-def translate(segments: list[Segment], src: str, tgt: str) -> list[Segment]:
+def translate(segments: list[Segment], src: str, tgt: str, cancel=None) -> list[Segment]:
     """Translate in place, cue by cue, timings preserved.
 
     Cue by cue because the answer must line up with the cue: batching a window
     and asking for a numbered list is faster, but a dropped line shifts every
     timing after it, and that is not a failure the user sees.
+
+    `cancel` asks the job to stop, and a cue is the checkpoint: the translation of a
+    2 h movie is hundreds of calls, so a stop is noticed in a second rather than at the
+    end of the run.
     """
     if not segments or src == tgt:
         return segments
@@ -399,6 +403,10 @@ def translate(segments: list[Segment], src: str, tgt: str) -> list[Segment]:
 
     out: list[Segment] = []
     for i, seg in enumerate(segments):
+        if cancel:
+            # one cue of asking for nothing: the cues already translated are in the
+            # caller's hands, and are thrown away with the rest
+            cancel.check(f"after cue {i} of {len(segments)}")
         if not seg.text.strip():
             out.append(seg)
             continue

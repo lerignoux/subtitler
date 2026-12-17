@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import time
 from pathlib import Path
+
+from .cancel import Cancelled
 
 try:                       # stdlib, C speed; gone in 3.13, hence the fallback in _rms
     import audioop as _AUDIOOP
@@ -42,7 +45,32 @@ def check_tools() -> tuple[bool, str]:
     return True, ""
 
 
-def extract_compressed(path: Path, out_opus: Path) -> Path:
+def _run(cmd: list[str], cancel=None) -> subprocess.CompletedProcess:
+    """ffmpeg or ffprobe, killable by a job that was cancelled.
+
+    A child process is the one part of a job that can be stopped outright: a burn of a
+    2 h movie re-encodes for an hour after the page stopped caring, and takes the CPU
+    and the output file with it. Without a job to watch this is plain `subprocess.run`:
+    ffprobe's JSON goes down a pipe, and a pipe nobody reads deadlocks the child, so
+    only the long calls pass `cancel=`, and only those are polled.
+    """
+    if cancel is None:
+        return subprocess.run(cmd, capture_output=True, text=True)
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    while p.poll() is None:
+        if cancel():
+            p.terminate()
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+            raise Cancelled(f"cancelled {Path(cmd[-1]).name}")
+        time.sleep(0.2)
+    return subprocess.CompletedProcess(cmd, p.returncode, p.stdout.read(), p.stderr.read())
+
+
+def extract_compressed(path: Path, out_opus: Path, cancel=None) -> Path:
     """16 kHz mono opus: all the server needs for STT (~360 KB/min)."""
     check_ffmpeg()
     out_opus.parent.mkdir(parents=True, exist_ok=True)
@@ -51,13 +79,13 @@ def extract_compressed(path: Path, out_opus: Path) -> Path:
         "-vn", "-map", "a:0?", "-ac", "1", "-ar", "16000",
         "-c:a", "libopus", "-b:a", "48k", str(out_opus),
     ]
-    p = subprocess.run(cmd, capture_output=True, text=True)
+    p = _run(cmd, cancel)
     if p.returncode != 0 or not out_opus.exists() or out_opus.stat().st_size == 0:
         raise RuntimeError(f"audio extraction failed: {p.stderr.strip()[-800:]}")
     return out_opus
 
 
-def mux_subtitles(video: Path, srt: Path, out: Path) -> Path:
+def mux_subtitles(video: Path, srt: Path, out: Path, cancel=None) -> Path:
     """Add an srt track without re-encoding (mkv -> srt, mp4/mov -> mov_text)."""
     check_ffmpeg()
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -66,7 +94,7 @@ def mux_subtitles(video: Path, srt: Path, out: Path) -> Path:
         FFMPEG, "-y", "-loglevel", "error", "-i", str(video), "-i", str(srt),
         "-c", "copy", "-c:s", codec, str(out),
     ]
-    p = subprocess.run(cmd, capture_output=True, text=True)
+    p = _run(cmd, cancel)
     if p.returncode != 0:
         raise RuntimeError(f"muxing failed: {p.stderr.strip()[-800:]}")
     return out
@@ -90,7 +118,7 @@ def probe(path: Path) -> dict:
     return {"path": path, "has_video": has_video, "duration": duration, "raw": data}
 
 
-def extract_audio(path: Path, out_wav: Path) -> Path:
+def extract_audio(path: Path, out_wav: Path, cancel=None) -> Path:
     """Extract audio to 16 kHz mono pcm16 wav: what the transcriber and the energy
     profile both read without a decoder in the way."""
     check_ffmpeg()
@@ -100,7 +128,7 @@ def extract_audio(path: Path, out_wav: Path) -> Path:
         "-vn", "-map", "a:0?", "-ac", "1", "-ar", "16000",
         "-c:a", "pcm_s16le", str(out_wav),
     ]
-    p = subprocess.run(cmd, capture_output=True, text=True)
+    p = _run(cmd, cancel)
     if p.returncode != 0 or not out_wav.exists() or out_wav.stat().st_size == 0:
         raise RuntimeError(f"audio extraction failed: {p.stderr.strip()[-800:]}")
     return out_wav
@@ -214,14 +242,14 @@ def part_path(audio: Path, n: int) -> Path:
     return audio.parent / f"{audio.name}.part{n:02d}.wav"
 
 
-def slice_audio(src: Path, start: float, end: float, dst: Path) -> Path:
+def slice_audio(src: Path, start: float, end: float, dst: Path, cancel=None) -> Path:
     """Seconds [start, end) of a wav, re-cut at those marks (fast seek: the input is
     PCM, so ffmpeg can jump to the byte)."""
     check_ffmpeg()
     dst.parent.mkdir(parents=True, exist_ok=True)
     cmd = [FFMPEG, "-y", "-loglevel", "error", "-ss", f"{start:.3f}",
            "-t", f"{end - start:.3f}", "-i", str(src), "-c:a", "pcm_s16le", str(dst)]
-    p = subprocess.run(cmd, capture_output=True, text=True)
+    p = _run(cmd, cancel)
     if p.returncode != 0 or not dst.exists() or dst.stat().st_size == 0:
         raise RuntimeError(f"could not cut {src.name} at {start}-{end}: {p.stderr.strip()[-400:]}")
     return dst

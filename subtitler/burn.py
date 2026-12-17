@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import shutil
-import subprocess
 from pathlib import Path
 
 from .config import BURN_STYLE
-from .media import check_ffmpeg
+from .media import _run, check_ffmpeg
 
 
-def burn(video: Path, srt: Path, out: Path, style: str = BURN_STYLE) -> Path:
+def burn(video: Path, srt: Path, out: Path, style: str = BURN_STYLE, cancel=None) -> Path:
+    """The one stage that re-encodes the picture: an hour of a 2 h movie, and the only
+    one a cancelled job has to kill rather than skip (`cancel=`)."""
     check_ffmpeg()
     out.parent.mkdir(parents=True, exist_ok=True)
     # subtitles= filter needs the path escaped for libavfilter
@@ -22,7 +23,7 @@ def burn(video: Path, srt: Path, out: Path, style: str = BURN_STYLE) -> Path:
         "-c:v", "libx264", "-preset", "medium", "-crf", "20",
         "-c:a", "copy", str(out),
     ]
-    p = subprocess.run(cmd, capture_output=True, text=True)
+    p = _run(cmd, cancel)
     if p.returncode != 0:
         raise RuntimeError(f"burn-in failed: {p.stderr.strip()[-1200:]}")
     return out

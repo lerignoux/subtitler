@@ -103,3 +103,28 @@ def test_mux_subtitles_adds_a_track_without_re_encoding(sample_video, tmp_path):
     assert types.count("subtitle") == 1
     assert types.count("video") == 1
     assert out.stat().st_size < sample_video.stat().st_size + 10_000
+
+
+def test_a_cancelled_job_kills_the_ffmpeg_it_started(tmp_path):
+    """The one part of a job that can be stopped outright: a burn re-encodes for an hour
+    after the page stopped caring, and holds the CPU and the output file the whole time.
+    `subprocess.run` has no opinion about being stopped, so the long calls are polled."""
+    from subtitler.cancel import Asked, Cancelled
+
+    asked = Asked()
+    asked.ask()
+    out = tmp_path / "out.wav"
+    with pytest.raises(Cancelled) as exc:
+        media._run([media.FFMPEG, "-y", "-loglevel", "error", "-f", "lavfi",
+                    "-i", "sine=frequency=440:duration=120", str(out)], cancel=asked)
+    assert out.name in str(exc.value)
+    assert not out.exists(), "the child was left writing into its output"
+
+
+def test_a_child_that_is_not_being_cancelled_finishes(tmp_path):
+    """No `cancel=` means the ordinary `subprocess.run`: ffprobe's JSON goes down a pipe,
+    and a pipe nobody reads deadlocks the child."""
+    p = media._run([media.FFMPEG, "-y", "-loglevel", "error", "-f", "lavfi",
+                    "-i", "sine=frequency=440:duration=0.2", str(tmp_path / "ok.wav")])
+    assert p.returncode == 0
+    assert (tmp_path / "ok.wav").exists()

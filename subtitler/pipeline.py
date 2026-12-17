@@ -50,7 +50,7 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
         formats: list[str] | None = None, burn_in: bool = False, mux: bool = False,
         device: str | None = None, keep_audio: bool = False,
         backend_url: str | None = None, translate_context: int | None = None,
-        translate_glossary: str | None = None,
+        translate_glossary: str | None = None, translate_model: str | None = None,
         progress=None, stage=None) -> Result:
     """source -> wav -> transcribe -> (optional translate) -> srt/vtt/json -> (optional burn).
 
@@ -66,7 +66,8 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
 
     # always configure: a job that does not ask for a translator must not inherit
     # the one the job before it chose
-    tr_mod.configure(translate_context, backend_url, translate_glossary)
+    tr_mod.configure(translate_context, backend_url, translate_glossary,
+                     model=translate_model)
 
     out_dir = Path(out_dir or source.parent).resolve()
     formats = formats or ["srt"]

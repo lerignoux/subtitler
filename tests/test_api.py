@@ -7,33 +7,69 @@ import subtitler.api as api
 from subtitler.pipeline import Result
 
 
+def fake_run(src, out_dir=None, **kwargs):
+    """What the API thinks a job produced: one SRT, and one finished video when a
+    video step was asked for."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    srt = out_dir / f"{src.stem}.srt"
+    srt.write_text("1\n00:00:00,500 --> 00:00:02,000\nBonjour le monde\n", encoding="utf-8")
+    video = None
+    if kwargs.get("mux") or kwargs.get("burn_in"):
+        video = out_dir / f"{src.stem}.subbed.mkv"
+        video.write_bytes(b"mkv")
+    return Result(
+        source=src, out_dir=out_dir, language="fr", language_probability=0.9,
+        subtitle_language="fr", duration=2.0,
+        model=kwargs.get("model", "cohere-transcribe-2.0"),
+        device="cpu", files={"srt": srt},
+        muxed=video if kwargs.get("mux") else None,
+        burned=video if kwargs.get("burn_in") else None, elapsed=1.25,
+    )
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     """API with the STT pipeline replaced by a stub that only writes an SRT."""
     monkeypatch.setattr(api, "JOBS_DIR", tmp_path / "jobs")
     monkeypatch.setattr(api, "JOBS", {})
 
-    def fake_run(src, out_dir=None, **kwargs):
-        out_dir.mkdir(parents=True, exist_ok=True)
-        srt = out_dir / f"{src.stem}.srt"
-        srt.write_text("1\n00:00:00,500 --> 00:00:02,000\nBonjour le monde\n", encoding="utf-8")
-        # what mux=1 / burn=1 produce: one finished video, named the way the pipeline names it
-        video = None
-        if kwargs.get("mux") or kwargs.get("burn_in"):
-            video = out_dir / f"{src.stem}.subbed.mkv"
-            video.write_bytes(b"mkv")
-        return Result(
-            source=src, out_dir=out_dir, language="fr", language_probability=0.9,
-            subtitle_language="fr", duration=2.0,
-            model=kwargs.get("model", "cohere-transcribe-2.0"),
-            device="cpu", files={"srt": srt},
-            muxed=video if kwargs.get("mux") else None,
-            burned=video if kwargs.get("burn_in") else None, elapsed=1.25,
-        )
-
     monkeypatch.setattr(api, "run", fake_run)
     with TestClient(api.app) as test_client:
         yield test_client
+
+
+def test_mt_model_asks_the_translator_for_one_of_its_models(client, monkeypatch):
+    """`mt_model=` is the control the translator's folder needs: two GGUFs live there,
+    and which of them answers is a 5 GB or a 19.5 GB question."""
+    asked = {}
+
+    def capture(src, out_dir=None, **kwargs):
+        asked.update(kwargs)
+        return fake_run(src, out_dir, **kwargs)
+
+    monkeypatch.setattr(api, "run", capture)
+    monkeypatch.setattr(api.tr_mod, "model_names", lambda: ["Hy-MT3-7B-Q4_K_M"])
+    upload(client, mt_model="Hy-MT3-7B-Q4_K_M")
+    assert asked["translate_model"] == "Hy-MT3-7B-Q4_K_M"
+
+
+def test_a_translator_model_that_is_not_there_says_so_before_the_job(client, monkeypatch):
+    """An hour of transcription is not the place to find the name was wrong, and the
+    translator only says so at the end of it. /api/health lists the names, and the post
+    checks them."""
+    monkeypatch.setattr(api.tr_mod, "model_names", lambda: ["Hy-MT3-7B-Q4_K_M"])
+    res = upload(client, mt_model="Hy-MT3-30B-A3B-Q4_K_M")
+    assert res.status_code == 400
+    assert "Hy-MT3-7B-Q4_K_M" in res.json()["detail"]
+
+
+def test_the_translator_names_are_the_api_s_answer(client, monkeypatch):
+    """A caller choosing `mt_model=` has to be told what is on offer: the router's list,
+    not the download names in gguf.py."""
+    monkeypatch.setattr(api.tr_mod, "model_names", lambda: ["Hy-MT3-7B-Q4_K_M",
+                                                    "Hy-MT3-30B-A3B-Q4_K_M"])
+    body = client.get("/api/health").json()
+    assert body["mt_models"] == ["Hy-MT3-7B-Q4_K_M", "Hy-MT3-30B-A3B-Q4_K_M"]
 
 
 def upload(client, name="movie.mkv", **data):

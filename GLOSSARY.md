@@ -101,10 +101,17 @@ own any more), in-process translator (there is no such thing any more)
 
 **Model name**:
 The `7b`, `30b`, `30b-iq2` in `tools/get-model.sh NAME`: one name for a GGUF, its
-repo, its size and what serving it costs. Choosing a Translator size is a run-time choice
-(what the endpoint loads), never an import, so the pipeline never changes shape
-when the model does.
+repo, its size and what serving it costs. Choosing a Translator size is a run-time
+choice (`mt_model=` on the API, listed by `GET /api/health`), never an import, so the
+pipeline never changes shape when the model does.
 _Avoid_: model path (a path is what a Model name resolves to, not what you type)
+
+**Router**:
+What the Served Translator is when it is started without a model: it answers empty, and
+the first request naming one of its GGUFs loads it, `POST /models/unload` putting it
+down again. Its own list (`GET /models`) is the only place its Model names are written
+down — the OpenAI one is empty until something answers.
+_Avoid_: the container is not “the model”; it answers empty until a job asks
 
 **Background information**:
 The cues before and after a Cue, given to the Translator so word choice, ellipsis

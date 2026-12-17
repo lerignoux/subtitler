@@ -330,6 +330,7 @@ The browser uses the same routes, over a websocket it opens itself.
 | `mux=1` | answer with a copy of the video that carries the subtitle track, no re-encode |
 | `burn=1` | answer with a copy whose pictures have the cues baked in (needs the target script's font) |
 | `backend_url`, `mt_context`, `mt_glossary` | the translator: an address other than `BACKEND_URL`, the cue window, a TSV |
+| `mt_model=Hy-MT3-7B-Q4_K_M` | which of the translator's models answers. `GET /api/health` lists the names under `mt_models`; the translator container starts empty and loads the one asked for, so the 5 GB and the 19.5 GB question is a per-job choice |
 
 A `path` outside the jobs dir or the `SUBTITLER_INPUT_DIRS` mounts is refused, and so is
 a glossary: that is the only thing standing between an HTTP client and your filesystem.
@@ -421,6 +422,7 @@ re-encodes the video with no text at all.
 | a job stuck at 0% "downloading … weights" | the container has no direct internet: runtime proxy in `docker-compose.override.yml` (see Network and model weights) or pre-download into `~/models/subtitler/hf` |
 | `The task translation has been removed from transformers` | an old image built against `transformers>=4.44`. Rebuild (`docker compose build --no-cache`): the translator is a chat model driven by `subtitler/translate.py`, no `translation` pipeline involved |
 | `No solution found when resolving dependencies` / `only transformers<=5.13.0 is available`, or uv source-building numpy until meson blames `Python.h` | a `UV_EXCLUDE_NEWER` in the build args older than the pins: transformers 5.27 and the torch/torchaudio 2.11.0 pair were uploaded after that date, so uv filters them out. Remove the arg (per package: `UV_EXCLUDE_NEWER_PACKAGE`); the image installs wheels only (`--no-build`) |
+| `model 'http://llama:9931' not found` | the request named a model the router does not have, and the address is not a name. `GET /api/health` → `mt_models` lists what it has; a `mt_model=` typo is answered there before the job starts |
 | a fr/zh job dies on `http://llama:9931 -> ...` | the llama.cpp container is not up, or still loading its 19.5 GB (`docker compose logs llama` waits for "listening on"); `GET /api/health` answers the address the app container asks (`backend_url`) and whether it is up (`translator_ready`) |
 | the translated text contains `Traduction en français :` or `**` | an old image without the leak guard, or a translator too small for the prompt shape. The cue is retried with no background information since this branch; check `translator=` in `/api/health` |
 | `-m cohere-*` dies on `cohere_asr_v2` (`KeyError`, or `unsupported model type`) | the installed transformers is older than 5.27, the release that added the model type: `GET /api/health` answers `version`, and `docker compose build --no-cache subtitler` installs the pinned one |

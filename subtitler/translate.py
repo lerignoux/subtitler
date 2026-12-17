@@ -38,6 +38,7 @@ from .transcribe import Segment
 
 _BACKEND = BACKEND_URL
 _BACKEND_NAME = None            # what the translator reports as its own name
+_MODEL = None                   # which model a request names, None = the router chooses
 _CONTEXT = None                # configure()d context window, None = config default
 _GLOSSARY = None               # configure()d term list, None = the config default
 
@@ -118,15 +119,22 @@ def ready() -> bool:
 
 
 def configure(context: int | None = None, backend: str | None = None,
-              glossary: str | None = None):
+              glossary: str | None = None, model: str | None = None):
     """Where the translator answers and how much context each cue gets
-    (--backend-url / --mt-context / --mt-glossary). None means "the config default",
-    so a job that does not ask is not affected by the job before it.
+    (--backend-url / --mt-context / --mt-glossary / mt_model=). None means "the config
+    default", so a job that does not ask is not affected by the job before it.
+
+    `model` is one the router was given by its folder: Hy-MT3-7B-Q4_K_M answers a 5 GB
+    question, Hy-MT3-30B-A3B-Q4_K_M a 19.5 GB one. Which of them exist is the folder's
+    business, and `model_names()` is how a caller finds out.
     """
-    global _CONTEXT, _BACKEND, _BACKEND_NAME, _GLOSSARY
+    global _CONTEXT, _BACKEND, _BACKEND_NAME, _GLOSSARY, _MODEL
     if backend is not None and backend != _BACKEND:
         _BACKEND_NAME = None
         _BACKEND = backend
+    if model != _MODEL:
+        _BACKEND_NAME = None      # the answer depends on the choice being resolved again
+        _MODEL = model
     _CONTEXT = MT_CONTEXT_CUES if context is None else context
     _GLOSSARY = _read_glossary(glossary if glossary is not None else MT_GLOSSARY)
 
@@ -257,8 +265,36 @@ def _post(url: str, payload: dict, timeout: float = 300) -> dict:
         raise RuntimeError(f"{url} -> {e} — {BACKEND_HINT}") from e
 
 
+def model_names() -> list:
+    """Every name the translator would answer to: the router lists the models in its
+    folder, and a single-model server has exactly one. Empty when the server is not up
+    to say, which is the one case where a name cannot be checked."""
+    if names := [e.get("id", "").rsplit("/")[-1] for e in _router_list() if e.get("id")]:
+        return names
+    try:
+        return [_get(f"{_BACKEND}/v1/models", timeout=5)["data"][0]["id"].rsplit("/")[-1]]
+    except Exception:
+        return []
+
+
+def unknown_model(name: str) -> str:
+    """Why `name` is not one of the translator's models, in the same breath as the
+    names that are. Empty when it is known, or when the server will not say what it
+    has: then the request has to be what tells us.
+
+    Worth asking before a transcription that costs an hour: a job that cannot translate
+    is only found out at the end otherwise."""
+    known = model_names()
+    if not known or name in known:
+        return ""
+    return (f"{name!r} is not a translator model: {' or '.join(known)} answer on "
+            f"{_BACKEND}. Which of them is worth using is the folder's business: "
+            f"tools/get-model.sh prints the names it can download")
+
+
 def backend_name() -> str:
-    """What the translator is called, which is what a request has to name.
+    """What a request has to name: the model configured for this run, or the one the
+    router offers first.
 
     The router's list comes first, not /v1/models: a router answers empty there until a
     model is loaded, and the app loads its model on the first request that names it —
@@ -271,8 +307,9 @@ def backend_name() -> str:
     global _BACKEND_NAME
     if _BACKEND_NAME is None:
         for entry in _router_list():
-            if entry.get("id"):
-                _BACKEND_NAME = entry["id"].rsplit("/")[-1]
+            name = entry.get("id", "").rsplit("/")[-1]
+            if name and (_MODEL is None or name == _MODEL):
+                _BACKEND_NAME = name
                 break
         else:
             try:

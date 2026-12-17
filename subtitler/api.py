@@ -37,10 +37,9 @@ from .media import check_tools
 from .pipeline import run
 from .transcribe import (cohere_ready, default_model, stt_backend_status,
                          transformers_version, weights_dir)
-from .translate import backend as translator_url
-from .translate import model_id as translator_id
-from .translate import loaded as translator_loaded
-from .translate import ready as translator_ready
+# the module, not the names: a job asks the translator through one door, and the tests
+# (and a stubbed-out translator) replace what happens behind it
+from . import translate as tr_mod
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "app"
@@ -56,9 +55,10 @@ async def lifespan(app: FastAPI):
     if not ffmpeg_ok:
         print(f"warning: ffmpeg toolchain unusable -> {ffmpeg_error}", flush=True)
     # which code the container really started: the image copies it at build time
-    print(f"subtitler {app.version}: translator={translator_id()} "
-          f"({'reachable' if translator_ready() else 'NOT reachable'} "
-          f"at {translator_url()}) source={Path(__file__).resolve().parent}", flush=True)
+    print(f"subtitler {app.version}: translator={tr_mod.model_id()} "
+          f"({'reachable' if tr_mod.ready() else 'NOT reachable'} "
+          f"at {tr_mod.backend()}) model={tr_mod.loaded()} "
+          f"source={Path(__file__).resolve().parent}", flush=True)
     yield
 
 
@@ -96,12 +96,15 @@ def health():
             "stt": {"deps_ok": stt_ok, "deps": stt_why, "warnings": warnings,
                     "weights": weights_dir(), "chunk_mins": CHUNK_MINS,
                     "transformers": transformers_version()},
-            "translator": translator_id(),
-            "backend_url": translator_url(),
-            "translator_ready": translator_ready(),
+            "translator": tr_mod.model_id(),
+            "backend_url": tr_mod.backend(),
+            "translator_ready": tr_mod.ready(),
             # a router answers empty: this says whether its weights are resident, and
             # None when the server did not tell us (an old llama.cpp without the list)
-            "translator_loaded": translator_loaded(),
+            "translator_loaded": tr_mod.loaded(),
+            # what `mt_model=` may name: the router's own list, loaded or not. The
+            # names are what a caller can ask for, so printing them is the control.
+            "mt_models": tr_mod.model_names(),
             "translator_models": gguf.catalog(),
             "source": str(Path(__file__).resolve().parent),
             "wasm": WASM_CORE.exists(),
@@ -121,6 +124,7 @@ def transcribe_endpoint(
     backend_url: str = Form(""),
     mt_context: int = Form(0),
     mt_glossary: str = Form(""),
+    mt_model: str = Form(""),
     mux: bool = Form(False),
     burn: bool = Form(False),
     out_dir: str = Form(""),
@@ -132,7 +136,10 @@ def transcribe_endpoint(
     dir or an INPUT_DIRS mount. The second one is how a client with no docker socket
     processes a 40 GB recording: put the file where the container can see it, and post
     the path. `backend_url` is the one place a run asks for a translator somewhere
-    other than BACKEND_URL; the mt_* fields are the CLI's --mt-* flags.
+    other than BACKEND_URL; the mt_* fields are the CLI's --mt-* flags. `mt_model=`
+    names which of the translator's models answers: `/api/health` lists them under
+    `mt_models`, and a job that asks for the 7B and the next for the 30B is why the
+    translator container starts empty and loads the one asked for.
 
     `mux=1` adds the subtitle track to a copy of the video (no re-encode), `burn=1`
     bakes the cues into the picture: both need a video input, and both answer in the
@@ -151,6 +158,10 @@ def transcribe_endpoint(
         stt_model(model)      # a whisper name is answered with the models there are
     except RuntimeError as exc:
         raise HTTPException(400, str(exc))
+    if mt_model and (why := tr_mod.unknown_model(mt_model)):
+        # asked now rather than after the transcription: the translator answers 400 for
+        # a name it does not know, and that was one cue from the end of a 2 h movie
+        raise HTTPException(400, why)
 
     job_id = uuid.uuid4().hex[:12]
     job_dir = JOBS_DIR / job_id
@@ -184,6 +195,7 @@ def transcribe_endpoint(
         {"backend_url": backend_url or None,
          "translate_context": mt_context or None,
          "translate_glossary": _on_server(mt_glossary) if mt_glossary else None,
+         "translate_model": mt_model or None,
          "mux": mux, "burn_in": burn},
     )
     return {"job_id": job_id}

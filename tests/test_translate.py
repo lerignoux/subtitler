@@ -121,6 +121,8 @@ class RouterHttp(ServedHttp):
         url = req.full_url if hasattr(req, "full_url") else req
         if url.endswith("/models"):
             return _json({"data": [{"id": "Hy-MT3-30B-A3B-Q4_K_M",
+                                    "status": {"value": "unloaded"}},
+                                   {"id": "Hy-MT3-7B-Q4_K_M",
                                     "status": {"value": "unloaded"}}]})
         if url.endswith("/v1/models"):
             return _json({"data": []})
@@ -173,6 +175,28 @@ def test_the_router_tells_us_whether_its_model_is_resident(monkeypatch):
     translate.configure(backend="http://llama:9931")
     translate._BACKEND_NAME = None
     assert translate.loaded() is None
+
+
+def test_configuring_a_model_names_that_one(monkeypatch):
+    """Two GGUFs in the router's folder: a run says which answers, and the request
+    carries that name rather than whichever the router happens to list first."""
+    http = RouterHttp("Bonjour")
+    monkeypatch.setattr(translate, "_urlopen", http.urlopen)
+    translate.configure(backend="http://llama:9931", model="Hy-MT3-7B-Q4_K_M")
+    assert translate.model_id() == "Hy-MT3-7B-Q4_K_M"
+    translate.translate([Segment(0, 1, "Hello")], "en", "fr")
+    assert http.chats()[0][1]["model"] == "Hy-MT3-7B-Q4_K_M"
+
+
+def test_an_unknown_translator_model_says_what_is(monkeypatch):
+    """The names it has to offer, in the same line as the name that was wrong: the
+    400 arrives an hour of transcription later otherwise."""
+    http = RouterHttp("Bonjour")
+    monkeypatch.setattr(translate, "_urlopen", http.urlopen)
+    translate.configure(backend="http://llama:9931")
+    assert translate.unknown_model("Hy-MT3-30B-A3B-Q4_K_M") == ""
+    why = translate.unknown_model("nope")
+    assert "Hy-MT3-30B-A3B-Q4_K_M" in why and "Hy-MT3-7B-Q4_K_M" in why
 
 
 class _JsonResponse:

@@ -490,8 +490,8 @@ re-encodes the video with no text at all.
 
 ## Limits
 
-- Browser processing keeps input and output in wasm memory: stay under 1 GB per
-  file, and expect a single-threaded libx264 encode. Above that post a `path=` and
+- The browser's own ffmpeg keeps input and output in wasm memory: stay under 1 GB
+  per file, and expect a single-threaded libx264 encode. Above that post a `path=` and
   let the server `mux=1` or `burn=1` the video where it already is.
 - Burning CJK captions downloads a CJK font (~20MB) once per session.
 - Embedded tracks: `.mkv` (srt) and `.mp4/.mov` (mov_text). WebM tracks are not

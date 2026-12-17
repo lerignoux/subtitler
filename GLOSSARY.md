@@ -74,6 +74,15 @@ The words the Engine heard, read out of its own output. The Aligner's per-word
 strings are timings only: they drop characters that merged during alignment, so a
 Cue built from them loses syllables (and a Glossary stops matching).
 
+**Correction**:
+A find/replace pair run over the Transcript text of every Cue before the Translator
+and the files: what the recogniser did to the recording (`uh,`, the em dash, a name it
+misheard) is fixed once, where everything downstream can still use it. The rules are a
+JSON document that ships in the image; a browser edits its own copy, keeps it in the
+browser, and sends it with each Job.
+_Avoid_: glossary (that is what the Translator is told to prefer; a Correction is what the
+Transcript is rewritten to), cleanup (a Correction is a rule, not the pass)
+
 **Language ID**:
 Deciding the Audio language instead of being told it.
 

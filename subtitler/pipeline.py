@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import burn as burn_mod
+from . import corrections as corr_mod
 from . import subtitles as sub_mod
 from . import translate as tr_mod
 from .cancel import Cancelled, Asked
@@ -29,6 +30,8 @@ class Result:
     burned: Path | None = None
     muxed: Path | None = None
     elapsed: float = 0.0
+    #: what the Corrections pass touched: {"rules": n, "changed": n, "dropped": n}
+    corrections: dict = field(default_factory=dict)
 
     def as_dict(self) -> dict:
         return {
@@ -43,6 +46,7 @@ class Result:
             "files": {k: str(v) for k, v in self.files.items()},
             "burned": str(self.burned) if self.burned else None,
             "muxed": str(self.muxed) if self.muxed else None,
+            "corrections": self.corrections,
         }
 
 
@@ -52,6 +56,7 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
         device: str | None = None, keep_audio: bool = False,
         backend_url: str | None = None, translate_context: int | None = None,
         translate_glossary: str | None = None, translate_model: str | None = None,
+        corrections: list | None = None,
         progress=None, stage=None, phase=None, cancel: Asked | None = None) -> Result:
     """source -> wav -> transcribe -> (optional translate) -> srt/vtt/json -> (optional burn).
 
@@ -68,6 +73,11 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
     of its phases, and a phase that reports nothing still gets its slice: a translation
     that outlasts the transcription it follows used to park a bar at 99% (the
     transcription's own ceiling) while the generator ran for an hour (2026-12-17).
+
+    `corrections` are the parsed Rules that rewrite the transcript before anything else
+    is done with it. Before the translation, because a cue the recogniser hedged or
+    misheard is the translator's problem too, and it costs nothing to fix it once rather
+    than in three languages.
     """
     t0 = time.time()
     stage = stage or (lambda msg: None)
@@ -119,6 +129,19 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
 
     detected = tr.language
     target = sub_lang or detected
+
+    # the transcript first, the translator second: "uh," and the em dash are the
+    # recogniser's, and the name it mishears is what a whole subtitle track inherits
+    if corrections is None:
+        corrections = corr_mod.default_rules()
+    fixed, seen = corr_mod.apply(tr.segments, corrections)
+    tr.segments = fixed
+    corrections_seen = {"rules": len(corrections), **seen}
+    if seen["changed"] or seen["dropped"]:
+        stage(f"corrected {seen['changed']} cues"
+              + (f", dropped {seen['dropped']} that were only a hesitation"
+                 if seen["dropped"] else ""))
+
     segments = tr.segments
 
     def translate(detected: str, target: str) -> list:
@@ -172,4 +195,5 @@ def run(source: Path, out_dir: Path | None = None, model: str = DEFAULT_MODEL,
         language_probability=tr.language_probability, subtitle_language=target,
         duration=tr.duration, model=tr.model, device=tr.device, files=files,
         burned=burned, muxed=muxed, elapsed=time.time() - t0,
+        corrections=corrections_seen,
     )

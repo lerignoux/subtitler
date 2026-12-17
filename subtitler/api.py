@@ -28,6 +28,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
+from . import corrections as corr_mod
 from . import gguf
 from .cancel import Asked, Cancelled
 from .config import (AUDIO_LANGS, CHUNK_MINS, INPUT_DIRS,
@@ -118,6 +119,9 @@ def health():
             "source": str(Path(__file__).resolve().parent),
             "wasm": WASM_CORE.exists(),
             "max_upload": MAX_UPLOAD_BYTES,
+            # the rules the image ships: the number is how a rebuild is checked, and the
+            # page's editor starts from `GET /api/corrections` rather than from here
+            "corrections": len(corr_mod.default_rules()),
             "fonts": {lang: (font_for(lang) or {}).get("family") for lang in SUB_LANGS}}
 
 
@@ -136,6 +140,23 @@ def _mt_models() -> list[dict]:
             for m in tr_mod.model_details()]
 
 
+@app.get("/api/corrections")
+def corrections_endpoint():
+    """The rules the image ships, in the text the page's editor edits.
+
+    The page puts this in a textarea, and what the visitor types back is what the next job
+    runs with, kept in the browser rather than here: the server's own file is a default,
+    not a place a visitor's edits land. Download/upload is how one browser's edits become
+    another's, without a database behind them.
+    """
+    text = corr_mod.default_text()
+    try:
+        rules = corr_mod.parse(text)
+    except ValueError as exc:
+        raise HTTPException(500, f"the image ships a broken corrections file: {exc}")
+    return {"text": text, "rules": len(rules)}
+
+
 @app.post("/api/transcribe")
 def transcribe_endpoint(
     background: BackgroundTasks,
@@ -149,6 +170,7 @@ def transcribe_endpoint(
     mt_context: int = Form(0),
     mt_glossary: str = Form(""),
     mt_model: str = Form(""),
+    corrections: str = Form(""),
     mux: bool = Form(False),
     burn: bool = Form(False),
     out_dir: str = Form(""),
@@ -173,6 +195,13 @@ def transcribe_endpoint(
     folder under the jobs dir, and `out_dir=` names a folder the container may write
     in (the same allow-list as `path=`), which is how a `path=` job puts the finished
     video back beside the one it read.
+
+    `corrections=` is the JSON of rules that rewrite the transcript — see `GET
+    /api/corrections` for the document and the defaults. Send nothing and the job uses
+    the rules that ship with the image; send your own and they replace them, which is
+    what the page's editor does from what it kept in the browser. It is answered here
+    rather than at the first corrected cue: a rule with a missing bracket is a whole
+    movie's worth of transcription wasted.
     """
     if not ffmpeg_ok:
         raise HTTPException(503, f"ffmpeg toolchain unusable: {ffmpeg_error}")
@@ -186,6 +215,10 @@ def transcribe_endpoint(
         # asked now rather than after the transcription: the translator answers 400 for
         # a name it does not know, and that was one cue from the end of a 2 h movie
         raise HTTPException(400, why)
+    try:
+        rules = corr_mod.parse(corrections) if corrections else corr_mod.default_rules()
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
     job_id = uuid.uuid4().hex[:12]
     job_dir = JOBS_DIR / job_id
@@ -221,6 +254,7 @@ def transcribe_endpoint(
          "translate_context": mt_context or None,
          "translate_glossary": _on_server(mt_glossary) if mt_glossary else None,
          "translate_model": mt_model or None,
+         "corrections": rules,
          "mux": mux, "burn_in": burn},
     )
     return {"job_id": job_id}

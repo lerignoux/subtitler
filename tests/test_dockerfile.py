@@ -11,6 +11,17 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = (ROOT / "Dockerfile").read_text()
 
 
+def test_the_rules_the_image_ships_are_the_file_the_code_reads():
+    """`subtitler/corrections.json` beside the module: the Dockerfile COPYs the whole
+    package, so the image gets it without being told, but a real install (not the
+    editable one the tests run against) needs the file named as package data or the code
+    arrives with no rules to read and silently transcribes nothing better."""
+    assert (ROOT / "subtitler" / "corrections.json").exists()
+    shipped = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    assert shipped["tool"]["setuptools"]["package-data"]["subtitler"] == ["corrections.json"]
+    assert re.search(r"^COPY subtitler/", DOCKERFILE, re.M), "the image stops copying the package"
+
+
 def test_ld_library_path_names_a_cublas_the_pinned_torch_actually_ships():
     """The loader path is one decision with the torch pin: which directory holds a
     libcublas.so.12 depends on which wheel is installed. The venv's `nvidia/cublas/lib`

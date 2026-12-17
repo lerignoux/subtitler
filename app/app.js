@@ -1,11 +1,13 @@
 import { extractAudio, processVideo } from '/ffmpeg-client.js';
 import { extractLocally, isAudioOnly, TOO_BIG, LOCAL_EXTRACT_LIMIT } from '/ffmpeg-ops.js';
 import { GONE, LOST, POLL_TRIES, CANCELLED, cancel as cancelJob } from '/jobs.js';
+import { stored, edited, remember, forget, rulesIn } from '/corrections.js';
 
 const $ = (s) => document.querySelector(s);
 let health = null;
 let objectUrls = [];
 let running = null;   // the job this page asked the server to run, and can ask to stop
+let shipped = '';     // the rules the image ships, before this browser's own edit
 
 // What the engine that loads each model is called, shown as the picker's group label.
 // The reason a model is worth picking goes in the option's title, so the choice is
@@ -35,10 +37,74 @@ async function init() {
     }
     sel.value = health.default_model;
     mtPicker(health.mt_models || [], health.translator);
+    // on its own try: an image older than this panel has no /api/corrections, and the
+    // pickers above are already on the page by then
+    try {
+      shipped = (await (await fetch('/api/corrections')).json()).text;
+      showCorrections();
+    } catch {
+      $('#corrections_panel').hidden = true;
+    }
   } catch {
     $('#device').textContent = 'API unreachable';
   }
 }
+
+// What the rules rewrite, and where a browser's own version lives: the server ships a
+// default and never stores one, so the edit is this browser's, and the download is how it
+// survives the browser.
+function showCorrections() {
+  $('#corrections').value = stored(localStorage, shipped);
+  correctionsState();
+}
+
+function correctionsState() {
+  const n = rulesIn($('#corrections').value);
+  const from = edited(localStorage) ? 'saved in this browser' : 'shipped with the image';
+  $('#corrections_state').textContent = n === null ? 'not JSON' : `${n} rules, ${from}`;
+}
+
+$('#corr_save').addEventListener('click', () => {
+  const text = $('#corrections').value;
+  if (rulesIn(text) === null) {
+    show('#error');
+    $('#error').textContent =
+      'those corrections are not a JSON list of {"find", "replace"} objects';
+    return;
+  }
+  hide('#error');
+  remember(localStorage, text);
+  correctionsState();
+});
+
+$('#corr_reset').addEventListener('click', () => {
+  forget(localStorage);
+  $('#corrections').value = shipped;
+  correctionsState();
+});
+
+$('#corr_download').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([$('#corrections').value],
+    { type: 'application/json' }));
+  a.download = 'corrections.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+$('#corr_upload').addEventListener('change', async (e) => {
+  const picked = e.target.files[0];
+  if (!picked) return;
+  const text = await picked.text();
+  if (rulesIn(text) === null) {
+    show('#error');
+    $('#error').textContent = `${picked.name} is not a JSON list of {"find", "replace"}`;
+    return;
+  }
+  $('#corrections').value = text;
+  remember(localStorage, text);
+  correctionsState();
+});
 
 // The translator's own list, from GET /api/health -> mt_models: the router names the
 // GGUFs in its folder, and loads the one a job asks for, so the choice is which of them
@@ -124,6 +190,8 @@ $('#form').addEventListener('submit', async (e) => {
     }
     const mt = $('#mt_model').value;
     if (mt) fd.append('mt_model', mt);
+    const corrections = $('#corrections').value.trim();
+    if (corrections && corrections !== shipped.trim()) fd.append('corrections', corrections);
 
     const { job_id } = await (await fetch('/api/transcribe', { method: 'POST', body: fd })).json();
     running = job_id;

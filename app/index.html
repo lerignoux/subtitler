@@ -55,6 +55,23 @@
       </label>
     </div>
 
+    <details id="corrections_panel">
+      <summary>Transcript fixes <span class="tag" id="corrections_state"></span></summary>
+      <p class="hint">One JSON document of find / replace rules, run over every cue of the
+        transcript before it is translated or written to a file. The rules that ship with
+        the image fix what the recogniser does to every recording; what you edit here is
+        kept in this browser and sent with each job, and it replaces them whole.</p>
+      <textarea id="corrections" rows="12" spellcheck="false"></textarea>
+      <div class="row">
+        <button type="button" id="corr_save">Save</button>
+        <button type="button" id="corr_reset" class="ghost">Back to the shipped rules</button>
+        <button type="button" id="corr_download" class="ghost">Download corrections.json</button>
+        <label class="file">Upload
+          <input type="file" id="corr_upload" accept=".json,application/json">
+        </label>
+      </div>
+    </details>
+
     <button type="submit" id="go">Transcribe</button>
     <progress id="bar" max="100" value="0" hidden></progress>
     <button type="button" id="cancel" hidden>Cancel</button>

@@ -36,6 +36,12 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools]
 packages = ["subtitler"]
 
+# The default corrections are data the code reads at run time, not a module: without this
+# a real install (not the editable one the tests use, not the COPY in the image) would
+# have the code and no rules to go with it.
+[tool.setuptools.package-data]
+subtitler = ["corrections.json"]
+
 # The python half of `npm run lint`: the browser app has eslint, this is the equivalent
 # for subtitler/. Deliberately the default rules plus the two that find real bugs
 # without opinions about style: unused imports and variables (F), syntax errors (E),

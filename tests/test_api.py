@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import subtitler.api as api
+import subtitler.corrections as corr_mod
 from subtitler.pipeline import Result
 
 
@@ -113,6 +114,57 @@ def test_a_job_that_is_over_answers_a_cancel_like_anything_else(client):
 
 def test_a_job_that_never_ran_has_nothing_to_stop(client):
     assert client.post("/api/jobs/never/cancel").status_code == 404
+
+
+def test_the_rules_the_page_edited_reach_the_pipeline(client, monkeypatch):
+    """The browser keeps its own copy of the rules and sends them with the job: the text
+    it sends is the text that runs, not a hint the server may or may not read."""
+    asked = {}
+
+    def capture(src, out_dir=None, **kwargs):
+        asked.update(kwargs)
+        return fake_run(src, out_dir, **kwargs)
+
+    monkeypatch.setattr(api, "run", capture)
+    upload(client, corrections='[{"find": "LuoHeng", "replace": "Laurent"}]')
+    assert [r.find for r in asked["corrections"]] == ["LuoHeng"]
+
+
+def test_a_job_that_says_nothing_about_corrections_gets_the_shipped_ones(client, monkeypatch):
+    """curl with no opinion about the transcript still gets the hesitations gone: the
+    default is the file in the image, so an agent that never heard of corrections is not
+    the one job that reads like the speaker."""
+    asked = {}
+
+    def capture(src, out_dir=None, **kwargs):
+        asked.update(kwargs)
+        return fake_run(src, out_dir, **kwargs)
+
+    monkeypatch.setattr(api, "run", capture)
+    upload(client)
+    assert len(asked["corrections"]) == len(corr_mod.default_rules())
+
+
+def test_a_correction_that_is_not_JSON_is_answered_before_the_job(client):
+    """An hour of transcription is not the place to find a missing bracket."""
+    res = upload(client, corrections="{not json")
+    assert res.status_code == 400
+    assert "not JSON" in res.json()["detail"]
+
+
+def test_a_regex_that_does_not_compile_names_the_rule(client):
+    res = upload(client, corrections='[{"find": "(", "replace": "x", "regex": true}]')
+    assert res.status_code == 400
+    assert "rule 1" in res.json()["detail"]
+
+
+def test_the_page_asks_the_image_for_its_rules(client):
+    """The editor starts somewhere: the page shows the file it ships, and the Download
+    button has nothing to download that the server did not give it."""
+    body = client.get("/api/corrections").json()
+    assert body["rules"] >= 1
+    assert '"find"' in body["text"]
+    assert client.get("/api/health").json()["corrections"] == body["rules"]
 
 
 def test_the_bar_is_the_job_and_not_the_transcription(client):

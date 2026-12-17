@@ -337,6 +337,58 @@ reason a card that holds one of them can be used again while a job is half-done.
 after the job finished and you get its final status back rather than an error: a page
 cannot tell a job it lost from one that finished a moment ago.
 
+### Correcting the transcript
+
+Two things come back from the recogniser that are not the recording: the hesitations it
+faithfully writes down (`uh`, `uh,`), and the names it mishears because nobody told them.
+A **correction** is a find/replace pair run over every cue of the transcript, before the
+translation and before the files are written, so the SRT, the burned-in copy and the
+translated cues all say the same thing.
+
+The rules are a JSON document, `subtitler/corrections.json`, and it ships in the image:
+
+```json
+{
+  "rules": [
+    {"note": "an em dash where a comma belongs", "find": "—", "replace": ","},
+    {"note": "hesitations", "find": "(?i)\\buh\\b[,;.]*\\s*", "replace": "", "regex": true},
+    {"find": "\\s+([,;.!?])", "replace": "$1", "regex": true},
+    {"find": "\\s{2,}", "replace": " ", "regex": true}
+  ]
+}
+```
+
+- `find` is literal unless `"regex": true`. A literal never escapes and never backtracks,
+  which is what makes the name of something you know a one-line rule.
+- `$1` and `\1` both mean group 1: the browser writes `$1`, the pipeline `\1`, and the
+  person editing a textarea should not have to know which is which.
+- The rules run in order, over each cue, and a cue the rules leave with nothing is
+  dropped rather than kept as an empty subtitle. `Result.corrections` reports how many
+  cues changed and how many went away.
+- The order matters: a removed `uh` leaves a space in front of the punctuation it was
+  attached to, and the rules that tidy that are the last ones in the file.
+
+**The page's editor.** Under *Transcript fixes* is the document, with **Save**, **Back to
+the shipped rules**, **Download corrections.json** and **Upload**. The server's file is a
+default and is never written to: what you save lives in the browser (localStorage), goes
+out with every job you start from that browser, and is what a rebuild does not overwrite.
+Download is how one browser's edits become another's, and the way to keep them when you
+clear the cache; a browser that refuses storage still runs the job in front of it.
+
+The same field over curl:
+
+```bash
+curl -F "file=@interview.mkv" \
+     -F 'corrections=[{"find":"LuoHeng","replace":"Laurent"}]' \
+     -F language=zh -F sub_lang=fr \
+     http://localhost:8765/api/transcribe
+```
+
+A document that is not JSON, or a regex that does not compile, is answered with a 400
+naming which rule, before the job starts: an hour of transcription is a cruel place to
+find out about a missing bracket. `GET /api/health` answers the count of rules the image
+ships, which is how a rebuild is checked.
+
 ## Run without Docker
 
 ```bash
@@ -369,6 +421,7 @@ The browser uses the same routes, over a websocket it opens itself.
 | `mux=1` | answer with a copy of the video that carries the subtitle track, no re-encode |
 | `burn=1` | answer with a copy whose pictures have the cues baked in (needs the target script's font) |
 | `backend_url`, `mt_context`, `mt_glossary` | the translator: an address other than `BACKEND_URL`, the cue window, a TSV |
+| `corrections=…` | the JSON document of find/replace rules that rewrite the transcript; empty means the rules that ship with the image (`GET /api/corrections` returns them) |
 | `mt_model=Hy-MT3-7B-Q4_K_M` | which of the translator's models answers. `GET /api/health` lists the names under `mt_models`; the translator container starts empty and loads the one asked for, so the 5 GB and the 19.5 GB question is a per-job choice. The page has a **translator model** picker for the same field, built from `mt_models` with each one's size |
 
 A `path` outside the jobs dir or the `SUBTITLER_INPUT_DIRS` mounts is refused, and so is
@@ -376,8 +429,8 @@ a glossary: that is the only thing standing between an HTTP client and your file
 
 `GET /api/health` answers the device, the STT engine's deps and warnings, the GGUFs and
 which are on disk, the translator's address and whether it answers, the models the
-translator can be asked for with their sizes under `mt_models`, the version the app was
-built with, and the upload limit. `GET /api/jobs` lists recent jobs, newest first.
+translator can be asked for with their sizes under `mt_models`, how many corrections the
+image ships, the version the app was built with, and the upload limit. `GET /api/jobs` lists recent jobs, newest first.
 
 ## Big files (over 1 GB)
 

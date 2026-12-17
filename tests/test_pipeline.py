@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+import subtitler.corrections as corr_mod
 import subtitler.pipeline as pipeline
 from subtitler.transcribe import Segment, Transcript, model_is_cached
 from subtitler.media import extract_audio, probe
@@ -83,6 +84,40 @@ def test_an_english_target_goes_to_the_translator_like_any_other(sample_video, t
                        sub_lang="en", formats=["srt"])
     assert stubs["translate"] == ("fr", "en")
     assert res.subtitle_language == "en"
+
+
+def test_the_transcript_is_corrected_before_anything_else_sees_it(sample_video, tmp_path,
+                                                                  stubs, monkeypatch):
+    """A cue the recogniser hedged or misheard is the translator's problem too, and the
+    subtitle files inherit it: the one pass that fixes it runs before both."""
+    seen = {}
+
+    def capture(segments, src, tgt, cancel=None, progress=None):
+        seen["text"] = [s.text for s in segments]
+        return [Segment(s.start, s.end, s.text.upper()) for s in segments]
+
+    monkeypatch.setattr(pipeline.tr_mod, "translate", capture)
+    rules = corr_mod.parse('[{"find": "monde", "replace": "MONDE"}]')
+    res = pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano",
+                       sub_lang="zh", corrections=rules)
+    assert "Bonjour le MONDE" in seen["text"]
+    assert res.corrections["changed"] == 1
+
+
+def test_the_rules_a_job_says_nothing_about_are_the_ones_the_image_ships(sample_video,
+                                                                        tmp_path, stubs):
+    """The default lives in the image, not in the browser: a curl with no opinion about
+    corrections still gets the hesitations removed."""
+    res = pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano")
+    assert res.corrections["rules"] == len(corr_mod.default_rules())
+
+
+def test_a_job_may_ask_for_no_rules_at_all(sample_video, tmp_path, stubs):
+    """The shipped file is a default, not a law: `[]` means the transcript is left as it
+    was heard."""
+    res = pipeline.run(sample_video, out_dir=tmp_path, model="cohere-transcribe-2.0-nano",
+                       corrections=[])
+    assert res.corrections == {"rules": 0, "changed": 0, "dropped": 0}
 
 
 def test_run_same_language_skips_translation(sample_video, tmp_path, stubs):

@@ -49,6 +49,15 @@ for path in / /app.js /ffmpeg-ops.js /ffmpeg-client.js /style.css \
   [ "$code" = 200 ] || exit 1
 done
 
+echo "==> the corrections the image ships"
+curl -fsS "$URL/api/corrections" | python3 -c '
+import json, sys
+c = json.load(sys.stdin)
+if c["rules"] < 1:
+    sys.exit("the image ships a corrections file with no rules in it")
+print(" ", c["rules"], "rules,", len(c["text"]), "bytes")
+'
+
 echo "==> the translator the container can see"
 curl -fsS "$URL/api/health" | python3 -c '
 import json, sys

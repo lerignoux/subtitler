@@ -32,7 +32,6 @@ button.stop svg { width:16px; height:16px; }
 section { margin-top:26px; }
 pre { background:#18181f; border:1px solid var(--line); border-radius:10px; padding:14px; white-space:pre-wrap; word-break:break-word; }
 #downloads { display:flex; gap:10px; flex-wrap:wrap; margin:10px 0; }
-#browser-outputs { display:flex; gap:10px; flex-wrap:wrap; margin:10px 0; }
 #browser-status { color:var(--dim); font-size:13px; margin:0 0 8px; }
 .dl { background:#18181f; border:1px solid var(--line); border-radius:8px; padding:8px 12px; color:var(--acc); text-decoration:none; }
 .dl:hover { border-color:var(--acc); }

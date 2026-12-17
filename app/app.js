@@ -320,17 +320,35 @@ function render(job) {
   const dl = $('#downloads');
   dl.innerHTML = '';
   for (const [kind, url] of Object.entries(job.download || {})) {
-    dl.appendChild(link(url, kind.toUpperCase(), url.split('/').pop()));
+    if (kind === 'muxed' || kind === 'burned') {
+      videoButton(url, url.split('/').pop());
+      continue;
+    }
+    dl.appendChild(link(url, `Download ${kind}`, url.split('/').pop()));
   }
   fetchPreview(job);
 }
 
-function link(href, label, download) {
+// The cues and the video they went into are one choice, not two, so their buttons share a
+// row, and neither one carries a file name: the job's name is as long as the path the
+// file came from. The name stays the tooltip and the `download` attribute, where it is
+// still the name the saved file gets.
+function videoButton(url, filename) {
+  const row = $('#downloads');
+  row.querySelector('.video')?.remove();
+  const a = link(url, 'Download subbed video', filename);
+  a.classList.add('video');
+  row.appendChild(a);
+  return a;
+}
+
+function link(href, label, filename) {
   const a = document.createElement('a');
   a.href = href;
   a.className = 'dl';
   a.textContent = label;
-  a.download = download;
+  a.title = filename;
+  a.download = filename;
   return a;
 }
 
@@ -345,14 +363,13 @@ async function fetchPreview(job) {
 
 function serverStep(job, mode) {
   // The job answered with a finished video: the server read the file the browser sent,
-  // so no video comes back through the page at all.
+  // so no video comes back through the page at all. Its button came in with the job.
   const kind = mode === 'burn' ? 'burned' : 'muxed';
   show('#browser');
-  const url = job.download?.[kind];
-  if (!url) { say(`the job said no ${kind} video: it had nothing to write it into`); return; }
-  const outputs = $('#browser-outputs');
-  outputs.innerHTML = '';
-  outputs.appendChild(link(url, `download ${job.source} (${kind})`, job.source));
+  if (!job.download?.[kind]) {
+    say(`the job said no ${kind} video: it had nothing to write it into`);
+    return;
+  }
   $('#browser-bar').hidden = true;
   say(`${kind} by the server's ffmpeg: no video came back through the browser`);
 }
@@ -376,8 +393,6 @@ async function browserStep(job, file) {
   $('#browser-bar').hidden = false;
   objectUrls.forEach(URL.revokeObjectURL);
   objectUrls = [];
-  const outputs = $('#browser-outputs');
-  outputs.innerHTML = '';
 
   const label = mode === 'burn' ? 'burning subtitles' : 'adding subtitle track';
   say(`${label}… (ffmpeg.wasm runs in your browser, this re-encodes locally)`);
@@ -396,7 +411,7 @@ async function browserStep(job, file) {
   const url = URL.createObjectURL(blob);
   objectUrls.push(url);
   const outName = `${file.name.replace(/\.[^.]+$/, '')}.${mode === 'burn' ? 'burned' : 'subbed'}.${container}`;
-  outputs.appendChild(link(url, `download ${outName}`, outName));
+  videoButton(url, outName);
   say(`${label}: done (${(blob.size / 1e6).toFixed(1)} MB)`);
 }
 

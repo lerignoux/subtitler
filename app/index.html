@@ -19,7 +19,7 @@
     </label>
 
     <div class="row">
-      <label>model
+      <label>transcript model
         <select id="model"></select>
       </label>
       <label>spoken language
@@ -45,16 +45,6 @@
       </label>
     </div>
 
-    <div class="row">
-      <label>video output (in your browser)
-        <select id="video_output">
-          <option value="embed" selected>embed subtitle track</option>
-          <option value="burn">burn into video</option>
-          <option value="none">nothing, subtitle file only</option>
-        </select>
-      </label>
-    </div>
-
     <details id="corrections_panel">
       <summary>Transcript fixes <span class="tag" id="corrections_state"></span></summary>
       <p class="hint">One JSON document of find / replace rules, run over every cue of the
@@ -71,6 +61,16 @@
         </label>
       </div>
     </details>
+
+    <div class="row">
+      <label>video output (in your browser)
+        <select id="video_output">
+          <option value="embed" selected>embed subtitle track</option>
+          <option value="burn">burn into video</option>
+          <option value="none">nothing, subtitle file only</option>
+        </select>
+      </label>
+    </div>
 
     <button type="submit" id="go">Transcribe</button>
     <progress id="bar" max="100" value="0" hidden></progress>

@@ -197,7 +197,8 @@ def is_out_of_memory(e: BaseException) -> bool:
     return any(w in text for w in _OOM)
 
 
-def out_of_memory(model_size: str, device: str, already: bool = False) -> str:
+def out_of_memory(model_size: str, device: str, already: bool = False,
+                  part_secs: float | None = None) -> str:
     """Why the job will not fit, said far enough to act on.
 
     The machine's free RAM is asked at the moment of the failure: a translator
@@ -213,20 +214,30 @@ def out_of_memory(model_size: str, device: str, already: bool = False) -> str:
     have = f", and the machine has {free:.1f} GB free" if free is not None and not gpu else ""
     spent = "ran out of" if already else "wants"
     smaller = ", ".join(m for m in STT_NAMES if m != model_size)
-    return (f"{model_size} {spent} {where}: {cohere_id(model_size)} needs about {need} GB"
-            f"{have}. Something else is holding the memory — the translator container "
-            f"does, and it is worth about 20 GB. Stop it, or pick a smaller model: "
+    hint = (f" — the part it was working on was {part_secs / 60:.0f} min long, and "
+            f"SUBTITLER_CHUNK_MINS (now {CHUNK_MINS:g}) cuts the recording into shorter "
+            f"parts") if part_secs else ""
+    who = ("the translator container holds about 20 GB of it" if device and not gpu
+           else "torch says what is left of the VRAM in the error above")
+    return (f"{model_size} {spent} {where}: {cohere_id(model_size)} wants about {need} GB"
+            f"{have}, and {who}. The recording is processed in parts so that its "
+            f"activations stay small{hint}; a smaller model is "
             f"{smaller or 'none smaller to offer'}")
 
 
-def preflight(model_size: str) -> None:
+def preflight(model_size: str, device: str) -> None:
     """Refuse a model the machine plainly cannot hold, before the load starts.
+
+    Only about the device the weights would go to: a run aimed at the GPU has to be
+    asked of the VRAM, and this is the wrong process to ask that from (the translator
+    and the transcriber are not the only things on the card). The GPU path finds out by
+    trying, and `out_of_memory` says what torch answered.
 
     Better a job that says no in one line than a container the OOM killer stops halfway
     through: a killed worker drops the websocket the page is watching and every running
     job with it (2026-12-17, on a full-length movie)."""
     need, free = stt_ram(model_size), mem_available_gb()
-    if free is None or need == 0 or free >= need:
+    if same_device(device, "cuda") or free is None or need == 0 or free >= need:
         return
     raise RuntimeError(out_of_memory(model_size, "cpu")
                        + " — asked before the model was loaded, so nothing was spent")
@@ -271,7 +282,7 @@ def load_cohere(model_size: str, device: str | None = None):
         return model, processor, used, "cached"
 
     repo = cohere_id(model_size)
-    preflight(model_size)
+    preflight(model_size, device)
     # same_device, not ==: `cuda:0` is a request for the GPU too
     dtype = torch.bfloat16 if same_device(device, "cuda") else torch.float32
 
@@ -539,6 +550,7 @@ def transcribe(audio: Path, model_size: str = DEFAULT_MODEL, language: str = "au
 
     def engine(part: Path, part_progress=None) -> Transcript:
         return transcribe_cohere(part, model, language, device, part_progress)
+    engine.model_size, engine.device = model, device or detect_device()
 
     if CHUNK_MINS > 0:
         total = audio_duration(audio)
@@ -562,23 +574,56 @@ def transcribe_in_parts(audio: Path, total: float, cuts: list[float], engine,
     parts = []
     for n in range(len(bounds) - 1):
         start, end = bounds[n], bounds[n + 1]
-        part = part_path(audio, n)
         # say so before the part starts, not only when it is over: a 30 minute part of
         # a 2 h movie is minutes of silence at 0%, which is how a full-length job looked
         # stuck (2026-12-17)
         if progress:
             progress(start, total)
-        slice_audio(audio, start, end, part)
-        try:
-            def at(done: float, _total: float, start=start) -> None:
-                if progress:
-                    progress(start + done, total)
-            parts.append((start, engine(part, at)))
-        finally:
-            part.unlink(missing_ok=True)
+        parts.extend(run_part(audio, n, start, end, engine, progress, total))
         if progress:
             progress(end, total)
     return merge_parts(parts)
+
+
+MAX_PART_HALVES = 3
+
+
+def run_part(audio: Path, n: int, start: float, end: float, engine, progress,
+             total: float, depth: int = 0) -> list[tuple[float, Transcript]]:
+    """One part, cut in half and retried if the device could not hold it.
+
+    The length of a part is what its activations are made of, so an out-of-memory is
+    not the end of a run: the part is cut in half where it stands and each half is
+    tried again, which is what a 2 h recording on a 12 GB card needs (2026-12-17). The
+    silence cuts chosen up front are a guess at the length; the machine is the one that
+    says when the guess was wrong.
+    """
+    part = part_path(audio, n)
+    slice_audio(audio, start, end, part)
+    try:
+        def at(done: float, _total: float, start=start) -> None:
+            if progress:
+                progress(start + done, total)
+        return [(start, engine(part, at))]
+    except Exception as e:
+        if not is_out_of_memory(e) or depth >= MAX_PART_HALVES or end - start < 60:
+            raise RuntimeError(out_of_memory(model_of(engine), device_of(engine), True,
+                                             end - start)) from e
+        mid = (start + end) / 2
+        return (run_part(audio, n, start, mid, engine, progress, total, depth + 1)
+                + run_part(audio, n, mid, end, engine, progress, total, depth + 1))
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def model_of(engine) -> str:
+    """The model name to blame in an error message, when the engine is a closure."""
+    return getattr(engine, "model_size", DEFAULT_MODEL)
+
+
+def device_of(engine) -> str:
+    """Where the part was being run, for the same reason."""
+    return getattr(engine, "device", "cpu")
 
 
 def merge_parts(parts: list[tuple[float, Transcript]]) -> Transcript:

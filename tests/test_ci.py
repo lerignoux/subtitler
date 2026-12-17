@@ -74,3 +74,18 @@ def test_the_ci_covers_both_kinds_of_change():
     that only runs the python suite never notices the browser app."""
     assert "push" in TRIGGERS and "pull_request" in TRIGGERS, "push, so main is checked too"
     assert set(WORKFLOWS) == {"web", "python"}, "one job per language, not more"
+
+
+def test_the_checkout_does_not_depend_on_a_commit_github_throws_away():
+    """PR #1 failed before a single test ran: `actions/checkout@v4` still asks for the
+    Node 20 runtime the runners only force-run it on, and a run queued just before a push
+    fetches the PR's merge commit after GitHub has replaced it, which is what `couldn't
+    find remote ref` means. So the majors are recent, the superseded run is cancelled
+    rather than left to fail on a ref that describes nothing, and the token is only good
+    enough to read the repository with."""
+    text = (ROOT / ".github/workflows/ci.yml").read_text()
+    for old in ("checkout@v4", "setup-python@v4", "setup-node@v4"):
+        assert old not in text, f"{old} is a deprecated runtime away from failing the job"
+    assert "cancel-in-progress: true" in text, \
+        "a run the branch already moved past should be cancelled, not failed"
+    assert "contents: read" in text, "the suite reads the repository and writes nothing"

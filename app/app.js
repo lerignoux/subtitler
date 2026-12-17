@@ -15,7 +15,9 @@ const STT_ENGINES = {cohere: 'Cohere Transcribe 2 (word timestamps, best for nam
 async function init() {
   try {
     health = await (await fetch('/api/health')).json();
-    $('#device').textContent = health.device;
+    // which device the weights land on, and nothing else: the engine is a property of
+    // the branch, not of the page (docs/adr/0001)
+    $('#device').textContent = `on ${health.device}`;
     const sel = $('#model');
     let group = null, engine = null;
     for (const m of health.stt_models) {

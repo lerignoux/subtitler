@@ -439,7 +439,7 @@ def test_the_page_is_the_job_and_nothing_else(client):
     assert "<h2>Result</h2>" not in page
     assert '<progress id="bar" max="100" value="0"></progress>' in page
     assert '<details id="preview_panel">' in page, "the preview starts closed"
-    assert 'id="fontrow"' in page, "a burn says how much of its font has arrived"
+    assert 'id="font-status"' in page, "a burn says how much of its font has arrived"
     assert 'class="primary"' in page, "the translator is the pick that matters on the page"
 
 

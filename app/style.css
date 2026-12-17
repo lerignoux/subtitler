@@ -39,13 +39,11 @@ button.stop:enabled { background:#2a1418; border-color:#5b2230; color:#ffb4c0;
 button.stop:enabled:hover { background:#3a1a20; border-color:#8a3a4d; }
 button.stop:disabled { cursor:not-allowed; }
 button.stop svg { width:16px; height:16px; }
-/* The font a burn into the picture needs, and how much of it has arrived. A CJK face is
-   ~20 MB, so the page downloads it while the transcription is still running rather than
-   after it, and this is where the user can see that happen. The message is right aligned
-   because it hangs off the video output control it belongs to. */
-.fontrow { display:flex; align-items:center; gap:10px; }
-.fontrow progress { flex:1; width:auto; height:6px; }
-#font-status { color:var(--dim); font-size:12px; text-align:right; min-width:22ch; }
+/* The font a burn into the picture needs, and how much of it has arrived: the message is
+   the readout, and a bar beside it would be the same number wearing a different shape.
+   It lines up with the control it belongs to, not with the label over that control. */
+#font-status { color:var(--dim); font-size:13px; align-self:flex-end; text-align:right;
+               min-width:22ch; }
 #jobstatus { color:var(--dim); font-size:13px; margin:6px 0 0; }
 section { margin-top:26px; }
 pre { background:#18181f; border:1px solid var(--line); border-radius:10px; padding:14px; white-space:pre-wrap; word-break:break-word; }

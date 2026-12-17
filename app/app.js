@@ -434,18 +434,17 @@ function targetLang() {
 function burnFont(lang) {
   const family = health?.fonts?.[lang];
   if (!family) throw new Error(`no font installed on the server for ${lang}`);
-  show('#fontrow');
-  $('#font-bar').value = 0;
-  $('#font-status').textContent = cachedFont(lang) ? `${family}: already here` : `${family}: starting`;
-  return warmFont(fetch, lang, family, (got, total) => {
-    if (total) $('#font-bar').value = Math.round(got / total * 100);
-    $('#font-status').textContent =
-      `${family}: ${(got / 1e6).toFixed(1)}${total ? ` / ${(total / 1e6).toFixed(1)}` : ''} MB`;
-  }).then((font) => {
-    $('#font-bar').value = 100;
-    $('#font-status').textContent = `${font.family}: ready to burn with`;
-    return font;
-  });
+  const at = (text) => {
+    show('#font-status');
+    $('#font-status').textContent = text;
+  };
+  at(cachedFont(lang) ? `${family}: already here` : `${family}: starting`);
+  return warmFont(fetch, lang, family, (got, total) => at(
+    `${family}: ${(got / 1e6).toFixed(1)}${total ? ` / ${(total / 1e6).toFixed(1)}` : ''} MB`))
+    .then((font) => {
+      at(`${font.family}: ready to burn with`);
+      return font;
+    });
 }
 
 // The server does the burn of what the browser cannot hold, and there the font is the
@@ -464,7 +463,7 @@ for (const sel of ['#video_output', '#sub_lang', '#language']) {
     if ($('#video_output').value !== 'burn' || !browserBurns()) return;
     const lang = targetLang();
     if (!lang || !health?.fonts?.[lang]) return;
-    burnFont(lang).catch(() => hide('#fontrow'));
+    burnFont(lang).catch(() => hide('#font-status'));
   });
 }
 

@@ -331,8 +331,8 @@ under the bar, on the line that carried its progress messages.
 
 A burn into the picture draws the glyphs, so it needs the target script's font, and a CJK
 face is ~20 MB. The page fetches it the moment you pick **burn into video**, and again if
-you then pick a different target language, into the row under the video output control,
-which counts the bytes in. `subtitler/api.py` answers `/api/font?lang=` with the installed
+you then pick a different target language, into the message beside the video output
+control, which counts the bytes in as they arrive. `subtitler/api.py` answers `/api/font?lang=` with the installed
 face, and the browser keeps the bytes per language: picking burn twice is one download.
 
 A two hour transcription that had to download the font afterwards spent two minutes on

@@ -414,6 +414,16 @@ def test_web_ui_is_served(client):
         assert client.get(path).status_code == 200
 
 
+def test_the_page_states_what_it_is(client):
+    """A self-hosted page says nothing about who wrote it or under what. The footer is
+    the one place it does, and a rebuild that drops it leaves no other trace: the GitHub
+    link is where an issue goes, the license badge is the only claim the repo makes."""
+    page = client.get("/").text
+    assert 'href="https://github.com/lerignoux/subtitler"' in page
+    assert "Created with Qwen 3.8 flash" in page
+    assert 'title="GPL-3.0 license"' in page
+
+
 def test_the_model_picker_names_the_engine_of_each_model():
     """The picker never keeps its own copy of which model is which: the list comes from
     the API, and each option says what loads it and why to pick it."""

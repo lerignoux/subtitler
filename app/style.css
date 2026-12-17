@@ -37,3 +37,14 @@ button.ghost { background:#18181f; color:var(--fg); border:1px solid var(--line)
 button.ghost:hover { border-color:var(--acc); }
 label.file { justify-content:flex-end; }
 label.file input[type=file] { font-size:13px; padding:7px 8px; }
+
+/* The page's own line: where the project lives, what made it, what it is under. It is
+   the only place the page says what it is, so it stays one line and no button. */
+footer {
+  display: flex; align-items: center; gap: 12px;
+  margin-top: 34px; padding-top: 14px; border-top: 1px solid var(--line);
+  color: var(--dim); font-size: 12px;
+}
+footer a, footer .license { display: block; }
+footer a:hover, footer .license:hover { color: var(--fg); }
+footer svg { width: 16px; height: 16px; display: block; }

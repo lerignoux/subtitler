@@ -70,8 +70,10 @@ def backend() -> str:
 
 def model_id() -> str:
     """Which translator this process uses — /api/health and the job log show it,
-    because "the translation did not change" usually means old code is running."""
-    return backend_name()
+    because "the translation did not change" usually means old code is running.
+    `unknown` rather than the address: the address was never the model's name, and
+    showing it is what made a 400 look like a working configuration."""
+    return backend_name() or "unknown"
 
 
 def unload() -> bool:
@@ -93,14 +95,13 @@ def loaded() -> bool | None:
     """Is a model resident in the translator right now? None when the server did not
     say: an answer of True/False comes from the router's own model list, which is also
     how /api/health tells "the translator is up" from "the translator is loaded"."""
-    try:
-        models = _get(f"{_BACKEND}/models", timeout=5).get("data", [])
-    except Exception:
+    models = _router_list()
+    if not models:
         return None
     want = backend_name()
     for m in models:
         if m.get("id", "").rsplit("/")[-1] == want:
-            value = (m.get("meta", {}).get("status") or {}).get("value")
+            value = (m.get("status") or {}).get("value")
             return value == "loaded" if value else None
     return None
 
@@ -257,16 +258,39 @@ def _post(url: str, payload: dict, timeout: float = 300) -> dict:
 
 
 def backend_name() -> str:
-    """What the served translator calls itself (/v1/models), so /api/health and the
-    job log say Hy-MT3-30B-A3B rather than a URL. The URL when it will not say."""
+    """What the translator is called, which is what a request has to name.
+
+    The router's list comes first, not /v1/models: a router answers empty there until a
+    model is loaded, and the app loads its model on the first request that names it —
+    so asking the OpenAI list first gets an empty list, and a name made of the server's
+    address is a 400 the router answers with `model 'http://llama:9931' not found`.
+    That is how a translated movie died on 2026-12-17, one cue from the end.
+
+    Empty when the server will not say, because "" is a missing model and the router
+    says so; the URL was never a name."""
     global _BACKEND_NAME
     if _BACKEND_NAME is None:
-        try:
-            _BACKEND_NAME = (_get(f"{_BACKEND}/v1/models", timeout=5)["data"][0]["id"]
-                            .rsplit("/")[-1])
-        except Exception:
-            _BACKEND_NAME = ""
-    return _BACKEND_NAME or _BACKEND
+        for entry in _router_list():
+            if entry.get("id"):
+                _BACKEND_NAME = entry["id"].rsplit("/")[-1]
+                break
+        else:
+            try:
+                _BACKEND_NAME = (_get(f"{_BACKEND}/v1/models", timeout=5)["data"][0]["id"]
+                                .rsplit("/")[-1])
+            except Exception:
+                _BACKEND_NAME = ""
+    return _BACKEND_NAME
+
+
+def _router_list() -> list:
+    """The router's own model list: every model it could load, loaded or not, each with
+    a `status.value`. An empty list means the server has none, or is too old to have
+    the route at all."""
+    try:
+        return _get(f"{_BACKEND}/models", timeout=5).get("data", [])
+    except Exception:
+        return []
 
 
 def _clean(reply: str, lang: str | None = None) -> str:
@@ -296,7 +320,7 @@ def _leaked(reply: str, cue: str) -> bool:
 
 def _chat(prompt_text: str, lang: str | None = None) -> str:
     body = {
-        "model": backend_name(),
+        "model": backend_name(),   # required by a router, ignored by a single-model server
         "messages": [{"role": "user", "content": prompt_text}],
         "temperature": MT_TEMPERATURE,
         "max_tokens": MAX_NEW_TOKENS,

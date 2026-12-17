@@ -113,6 +113,68 @@ class ServedHttp:
         return [(u, p) for u, p in self.requests if u.endswith("/v1/chat/completions")]
 
 
+class RouterHttp(ServedHttp):
+    """A translator in router mode: it lists what it *could* load at /models, and its
+    OpenAI list stays empty until one of them answers."""
+
+    def urlopen(self, req, timeout=None):
+        url = req.full_url if hasattr(req, "full_url") else req
+        if url.endswith("/models"):
+            return _json({"data": [{"id": "Hy-MT3-30B-A3B-Q4_K_M",
+                                    "status": {"value": "unloaded"}}]})
+        if url.endswith("/v1/models"):
+            return _json({"data": []})
+        return super().urlopen(req, timeout)
+
+
+def test_a_router_names_its_model_before_it_is_loaded(monkeypatch):
+    """`model 'http://llama:9931' not found`: the app asked /v1/models, found nothing
+    loaded, and sent the address as the name. A router names its models at /models, and
+    the request has to carry that name for the autoload to load the right thing."""
+    http = RouterHttp("Bonjour")
+    monkeypatch.setattr(translate, "_urlopen", http.urlopen)
+    translate.configure(backend="http://llama:9931")
+    translate._BACKEND_NAME = None
+    assert translate.translate([Segment(0, 1, "Hello")], "en", "fr")[0].text == "Bonjour"
+    assert http.chats()[0][1]["model"] == "Hy-MT3-30B-A3B-Q4_K_M"
+
+
+def test_the_address_is_never_offered_as_a_model_name(monkeypatch):
+    """A URL is not a model: the router answers 400 for it, three minutes and a
+    transcription deep. Better to send nothing and let the router say what is wrong."""
+    class Empty:
+        def urlopen(self, req, timeout=None):
+            url = req.full_url if hasattr(req, "full_url") else req
+            if url.endswith("/models"):
+                return _json({"data": []})
+            if url.endswith("/v1/models"):
+                return _json({"data": []})
+            if url.endswith("/v1/chat/completions"):
+                return _json({"choices": [{"message": {"content": "Bonjour"}}]})
+            raise AssertionError(f"unexpected request to {url}")
+
+    monkeypatch.setattr(translate, "_urlopen", Empty().urlopen)
+    translate.configure(backend="http://llama:9931")
+    assert translate.model_id() == "unknown"
+    reply = translate.translate([Segment(0, 1, "Hello")], "en", "fr")
+    assert reply[0].text == "Bonjour"
+
+
+def test_the_router_tells_us_whether_its_model_is_resident(monkeypatch):
+    """The memory a transcription needs is whether the translator left any room, and
+    `translator_ready` on its own has always said yes without meaning it."""
+    http = RouterHttp("Bonjour")
+    monkeypatch.setattr(translate, "_urlopen", http.urlopen)
+    translate.configure(backend="http://llama:9931")
+    translate._BACKEND_NAME = None
+    assert translate.loaded() is False
+    http2 = ServedHttp("Bonjour")            # no /models route: too old to know
+    monkeypatch.setattr(translate, "_urlopen", http2.urlopen)
+    translate.configure(backend="http://llama:9931")
+    translate._BACKEND_NAME = None
+    assert translate.loaded() is None
+
+
 class _JsonResponse:
     def __init__(self, payload):
         self.body = json.dumps(payload).encode()

@@ -1,0 +1,35 @@
+{
+  "about": "The corrections that ship with the image: the recogniser's own habits, fixed before the cues go anywhere. This file is never written to: the page's editor keeps its copy in your browser and sends it with each job. Order matters: the last rules are the cleanup the earlier ones leave behind.",
+  "rules": [
+    {
+      "note": "an em dash where a comma belongs, with or without the spaces the recogniser chose not to leave. The recognisers put them everywhere, and the subtitle reads like a novel nobody wrote.",
+      "find": "[ \\t]*—[ \\t]*",
+      "replace": ", ",
+      "regex": true
+    },
+    {
+      "note": "hesitations: `uh`, `uh,`, `uh.`. The word boundary keeps murmur, huh and Bahamas. Capital at the start of a cue, too.",
+      "find": "(?i)\\buh\\b[,;.]*\\s*",
+      "replace": "",
+      "regex": true
+    },
+    {
+      "note": "the space a removed word left in front of the punctuation it was attached to",
+      "find": "\\s+([,;.!?])",
+      "replace": "$1",
+      "regex": true
+    },
+    {
+      "note": "and the double spaces the removals leave behind",
+      "find": "\\s{2,}",
+      "replace": " ",
+      "regex": true
+    },
+    {
+      "note": "a cue that began or ended with a hesitation now begins or ends with a space",
+      "find": "^\\s+|\\s+$",
+      "replace": "",
+      "regex": true
+    }
+  ]
+}

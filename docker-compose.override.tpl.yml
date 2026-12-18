@@ -1,0 +1,41 @@
+# Copy to docker-compose.override.yml (not committed). Host paths live in .env:
+#   cp .env.tpl .env
+#
+# A rebuild is build *and* recreate, or the old container keeps running:
+#   docker compose up -d --build --force-recreate
+#
+# The build proxy and the run proxy are two different things: the first is apt and pip
+# while the image is built, the second is what the container uses to download the STT
+# weights when a job needs them.
+services:
+  subtitler:
+    build:
+      args:
+        - HTTP_PROXY=http://yourProxy
+        - HTTPS_PROXY=http://yourProxy
+        - UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple
+        # never UV_EXCLUDE_NEWER: it filters by upload date and cuts the pins.
+        # To pin for reproducibility use UV_EXCLUDE_NEWER_PACKAGE, per package.
+        # DEBUG=1 puts pytest, httpx and pyyaml in the image: run the suite in it.
+        - DEBUG=0
+    environment:
+      # the STT weights download at run time: without these the first fr/zh job dies
+      - HTTP_PROXY=http://yourProxy
+      - HTTPS_PROXY=http://yourProxy
+      # and the translator must stay out of it
+      - NO_PROXY=localhost,127.0.0.1,llama
+      - NVIDIA_VISIBLE_DEVICES=all
+      # - SUBTITLER_MT_CONTEXT=4       # cues of background either side of each one
+      # - BACKEND_URL=http://192.168.2.9:9931
+    volumes:
+      # append :z on Fedora/RHEL if SELinux blocks the container writing here
+      - ./jobs:/app/jobs
+      # python-only edits: skip the rebuild, restart the container instead
+      # - ./subtitler:/app/subtitler/subtitler:ro
+      # when the host already has CUDA 12, cheaper than the nvidia-cublas wheel:
+      # - /usr/lib/x86_64-linux-gnu/libcublas.so.12:/usr/lib/x86_64-linux-gnu/libcublas.so.12:ro
+      # - /usr/lib/x86_64-linux-gnu/libcublasLt.so.12:/usr/lib/x86_64-linux-gnu/libcublasLt.so.12:ro
+    # podman >= 4.1 reads this as --device nvidia.com/gpu=all; docker wants the
+    # deploy.resources form below instead, and podman-compose ignores that one
+    devices:
+      - nvidia.com/gpu=all

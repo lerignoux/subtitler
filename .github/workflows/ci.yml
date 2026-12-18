@@ -1,0 +1,80 @@
+name: CI
+
+# Two things must stay true for this repo to build on a fresh machine: the browser app
+# lints clean, and the python suite passes. Both are checked here so a pull request
+# cannot be the place that finds out. Each language is linted before it is tested:
+# eslint for app/*.js (`npm run lint`), ruff for subtitler/ and tests/ (`ruff check`).
+#
+# The image itself is not built here: it installs 6 GB of CUDA torch. `docker build`
+# runs the probes that would catch a broken requirements.txt (see the Dockerfile's
+# `python -c` lines); the deps step below is the cheap version of the same question.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+# A pull request's workspace is refs/pull/N/merge, a commit GitHub builds for the PR and
+# throws away the moment the branch moves. A run queued just before a push therefore
+# asks git for a SHA that no longer exists, and checkout dies with `couldn't find remote
+# ref` rather than with a failing test. Only the newest run on a ref says anything about
+# it, so the older ones are cancelled instead of failing on a ref that describes nothing.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# the suite reads the repository and writes nothing outside it
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: lint and test the browser app
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # the linter: app/*.js is plain ES modules with no build step, so an unused
+      # variable or a shadowed global is a bug the browser only reports at click time
+      - run: npm run lint
+      # the node tests import app/ directly (tests/app/ffmpeg_ops.test.mjs). The
+      # burn/embed integration tests skip themselves without app/vendor/, which is
+      # downloaded by tools/fetch_wasm.sh and never committed: they run locally, and a
+      # runner has no reason to carry 30 MB of wasm to say what those two tests say.
+      - run: npm run test:js
+
+  python:
+    name: run the python suite
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      # The suite is not a mock: extract_audio finds the cut where the silence is by
+      # asking ffmpeg, and mux and burn are real calls. The image installs ffmpeg, so the
+      # runner does: a suite that skips the media half tests the code that is easiest to
+      # break. fonts-dejavu-core is what a burn draws letters from (the burn test looks
+      # for DejaVu or Liberation).
+      - name: install the tools the suite calls
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+      - run: pip install --upgrade pip uv
+      # Can this dependency set be resolved at all? A torch/torchaudio pair that no
+      # longer exists, or a transformers pin that went missing, says so here in seconds
+      # instead of an hour into a docker build. --dry-run: metadata only, no 6 GB.
+      - name: resolve requirements.txt
+        run: uv pip install --system --dry-run --no-build -r requirements.txt
+      # The suite imports fastapi, uvicorn, httpx and yaml — and none of the STT engine:
+      # torch and transformers load inside load_cohere(), so the suite needs neither.
+      - name: install what the suite imports
+        run: pip install -e ".[test]"
+      # the linter: ruff ships in the [test] extra above, so CI and `tests/run.sh` ask the
+      # same question of the same files
+      - run: ruff check subtitler tests tools
+      # the media tests are not skipped here the way they are on a machine without
+      # ffmpeg: the toolchain above is why 40-odd of them ran at all
+      - run: python -m pytest tests -q

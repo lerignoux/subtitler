@@ -1,0 +1,76 @@
+:root { --bg:#101014; --fg:#e8e8ea; --dim:#9a9aa4; --acc:#4c8dff; --line:#26262e; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; }
+main { max-width:820px; margin:0 auto; padding:28px 20px 60px; }
+h1 { margin:0 0 4px; font-size:26px; }
+form { display:grid; gap:16px; }
+.row { display:flex; gap:14px; flex-wrap:wrap; }
+label { display:flex; flex-direction:column; gap:6px; font-size:13px; color:var(--dim); }
+select, input[type=file] { color:var(--fg); background:#18181f; border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:14px; }
+/* The translator is the pick that decides what a job costs the card: 5 GB or 19.5 GB of
+   weights, and a 7 MB/s difference in how long a film takes. It is the one control on
+   the page worth the accent colour. */
+label.primary { color:var(--acc); }
+label.primary select { border-color:var(--acc); }
+.drop { border:1px dashed var(--line); border-radius:10px; padding:18px; display:flex; flex-direction:column; gap:6px; cursor:pointer; }
+.drop.over { border-color:var(--acc); background:#141420; }
+.drop input[type=file] { display:none; }
+.drop span { color:var(--dim); font-size:13px; }
+.drop b { color:var(--fg); font-size:14px; }
+fieldset { border:1px solid var(--line); border-radius:10px; display:flex; gap:16px; flex-wrap:wrap; }
+legend { font-size:13px; color:var(--dim); padding:0 6px; }
+fieldset label { flex-direction:row; align-items:center; gap:6px; }
+button { background:var(--acc); color:#fff; border:0; border-radius:8px; padding:11px 16px; font-size:15px; cursor:pointer; }
+button:disabled { opacity:.6; cursor:progress; }
+progress { width:100%; height:10px; }
+/* The bar and the one thing that stops the job it is filling. The cross is an icon
+   because the word was never the point: the status line under the bar says "cancelling"
+   in the server's own words. Red is the state it is in when there is a job to stop, and
+   it is grey and disabled the rest of the time, so the control is one place on the page
+   and not something that appears in one layout and not the next. */
+.jobrow { display:flex; align-items:center; gap:10px; }
+.jobrow progress { flex:1; width:auto; }
+button.stop { width:34px; height:34px; padding:0; flex:none; opacity:1;
+              display:flex; align-items:center; justify-content:center;
+              background:#18181f; border:1px solid var(--line); color:var(--dim);
+              cursor:not-allowed; }
+button.stop:enabled { background:#2a1418; border-color:#5b2230; color:#ffb4c0;
+                      cursor:pointer; }
+button.stop:enabled:hover { background:#3a1a20; border-color:#8a3a4d; }
+button.stop:disabled { cursor:not-allowed; }
+button.stop svg { width:16px; height:16px; }
+/* The font a burn into the picture needs, and how much of it has arrived: the message is
+   the readout, and a bar beside it would be the same number wearing a different shape.
+   It lines up with the control it belongs to, not with the label over that control. */
+#font-status { color:var(--dim); font-size:13px; align-self:flex-end; text-align:right;
+               min-width:22ch; }
+#jobstatus { color:var(--dim); font-size:13px; margin:6px 0 0; }
+section { margin-top:26px; }
+pre { background:#18181f; border:1px solid var(--line); border-radius:10px; padding:14px; white-space:pre-wrap; word-break:break-word; }
+#downloads { display:flex; gap:10px; flex-wrap:wrap; margin:10px 0; }
+#browser-status { color:var(--dim); font-size:13px; margin:0 0 8px; }
+.dl { background:#18181f; border:1px solid var(--line); border-radius:8px; padding:8px 12px; color:var(--acc); text-decoration:none; }
+.dl:hover { border-color:var(--acc); }
+#error { background:#2a1418; border:1px solid #5b2230; color:#ffb4c0; border-radius:10px; padding:14px; }
+details { border:1px solid var(--line); border-radius:10px; padding:0 14px; }
+summary { cursor:pointer; font-size:14px; padding:10px 0; }
+.tag { color:var(--dim); font-size:12px; }
+.hint { color:var(--dim); font-size:13px; margin:6px 0 12px; }
+textarea { width:100%; background:#18181f; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:10px 12px; font:13px/1.45 ui-monospace, monospace; resize:vertical; }
+details .row { margin:12px 0 14px; align-items:center; }
+button.ghost { background:#18181f; color:var(--fg); border:1px solid var(--line); padding:9px 13px; font-size:14px; }
+button.ghost:hover { border-color:var(--acc); }
+label.file { justify-content:flex-end; }
+label.file input[type=file] { font-size:13px; padding:7px 8px; }
+
+/* The page's own line: where the project lives, what made it, what it is under. It is
+   the only place the page says what it is, so it stays one line and no button. */
+footer {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 12px;
+  margin-top: 34px; padding-top: 14px; border-top: 1px solid var(--line);
+  color: var(--dim); font-size: 12px;
+}
+footer a, footer .license { display: block; color: inherit; }
+footer a { text-decoration: none; }
+footer a:hover, footer .license:hover { color: var(--fg); }
+footer svg { width: 16px; height: 16px; display: block; }

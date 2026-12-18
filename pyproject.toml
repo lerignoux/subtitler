@@ -1,0 +1,54 @@
+[project]
+name = "subtitler"
+version = "0.1.0"
+description = "Local video/audio -> subtitles (SRT/VTT/JSON) or burned-in captions"
+requires-python = ">=3.10"
+# The web service only: the STT engine needs the exact torch/torchaudio pair, and
+# those come from one index (TORCH_INDEX), so the real list is requirements.txt and
+# it must be installed first. A package installed with `pip install -e .` alone can
+# transcribe nothing, and says so rather than loading a model that is not there.
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    # uvicorn needs an ASGI websocket implementation for /ws/jobs/{id}
+    "websockets>=12",
+    "python-multipart>=0.0.12",
+    # imported by name (the `hf` downloader, the cache `info` reads), so it belongs to
+    # the package even though transformers would have installed it anyway
+    "huggingface_hub>=1.0",
+]
+
+# The suite's own imports, so `pip install -e .[test]` is the whole story for a
+# contributor and for CI. Still not the STT engine: torch and transformers load inside
+# load_cohere(), and the tests never get that far — requirements.txt is where those are.
+[project.optional-dependencies]
+test = [
+    "pytest>=8",
+    "httpx>=0.27",
+    "pyyaml>=6",
+    # the linter CI and `tests/run.sh` run: one binary, no plugin to chase
+    "ruff>=0.17",
+]
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["subtitler"]
+
+# The default corrections are data the code reads at run time, not a module: without this
+# a real install (not the editable one the tests use, not the COPY in the image) would
+# have the code and no rules to go with it.
+[tool.setuptools.package-data]
+subtitler = ["corrections.json"]
+
+# The python half of `npm run lint`: the browser app has eslint, this is the equivalent
+# for subtitler/. Deliberately the default rules plus the two that find real bugs
+# without opinions about style: unused imports and variables (F), syntax errors (E),
+# and pyupgrade (UP), which names a construct this image's Python does not need.
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "UP"]

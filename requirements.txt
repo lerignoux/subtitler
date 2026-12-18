@@ -1,0 +1,58 @@
+# One dependency set: no CPU-only variant, no optional "translate" extra, nothing a
+# second file can leave out of the image. PyPI's linux `torch` IS a CUDA build, so the
+# pair below is the thing that has to travel in step, and the image installs it from
+# one PyTorch index (TORCH_INDEX) rather than letting a resolver mix two CUDA lines.
+#
+# Whisper (faster-whisper, ctranslate2, av) used to be here. It is gone: Cohere
+# Transcribe 2 hears what whisper mishears and times the words in the same pass, so
+# there is no second engine to keep in step any more.
+
+# --- torch, and the pair it has to travel with ------------------------------------
+# Exact pins, same version for both, and read this before bumping either number:
+#
+#   * torchaudio compiles its ops against one torch. The two CUDA lines must agree,
+#     so the image installs the pair from one PyTorch index (TORCH_INDEX, cu128)
+#     before this file.
+#   * 2.11.0 is the newest pair that has a torchaudio build at all (torch moved to
+#     2.15, torchaudio stopped at 2.11.x).
+#   * PyPI's torchaudio 2.11.1 is NOT a patch of 2.11.0: it is built against a torch
+#     that was never published to PyPI. A range pin picks it next to torch 2.11.0 and
+#     the aligner dies at dlopen:
+#       libtorchaudio.so: undefined symbol: torch_exception_get_what_without_backtrace
+#     `subtitler info` prints a stt deps: line, and the Dockerfile probe imports
+#     forced_align so a build cannot ship this again.
+torch==2.11.0
+torchaudio==2.11.0
+
+# --- decoding the audio the engine is given ---------------------------------------
+# The pipeline hands transformers a file path, and `load_audio` (used by
+# `apply_transcription_request`) decodes it with these two. Neither is declared by
+# transformers, and `transformers` does not say which extra they are in; soxr also
+# needs libsndfile at runtime, hence the apt line in the image.
+# Not `transformers[audio]`: that extra pulls an unpinned torchaudio over the exact
+# pair above, which is how the aligner breaks.
+soundfile>=0.12
+soxr>=0.5
+
+# --- the STT engine ---------------------------------------------------------------
+# 5.27 is the release that added the cohere_asr_v2 model type; below it the STT engine
+# is listed and cannot run. The translator is not here: it answers over HTTP, and
+# llama.cpp loads its weights (see subtitler/mt.py).
+transformers>=5.27,<6
+
+# --- the weights, and the cache that knows what is on disk ------------------------
+# `subtitler mt get` runs the `hf` download tool, and `info` asks the cache which
+# models are there: both import huggingface_hub by name. transformers depends on it,
+# which is why it works without this line — and why the next transformers is free to
+# drop it. A module the app imports is a module this file names.
+huggingface_hub>=1.0
+
+# --- the service ------------------------------------------------------------------
+fastapi>=0.115
+# uvicorn alone cannot answer a websocket: it needs an ASGI ws implementation, and
+# /api/jobs/{id}'s live progress is a websocket. Without this the browser's socket is
+# refused (uvicorn logs "No supported WebSocket library detected") and the page falls
+# back to polling every few seconds.
+uvicorn>=0.30
+websockets>=12
+python-multipart>=0.0.12

@@ -69,6 +69,23 @@ def test_the_python_suite_runs_without_the_stt_engine():
     assert "--dry-run" in runs and "requirements.txt" in runs
 
 
+def test_the_runner_asks_for_the_toolchain_the_suite_needs():
+    """The suite is not a mock: `extract_audio` asks ffmpeg where the silence is, and mux
+    and burn are real calls. A runner without ffmpeg is 40-odd skipped tests, which is how
+    PR #1's python job first came to fail: the modules were not marked, so they failed with
+    FileNotFoundError instead of skipping. So the workflow installs the toolchain the image
+    installs, and the modules that need it say so."""
+    runs = run_of(PY_STEPS)
+    assert "apt-get install" in runs and "ffmpeg" in runs, \
+        "the media half of the suite really calls ffmpeg"
+    assert "fonts-dejavu" in runs, "a burn draws letters from a font the runner has to have"
+    for module in ("test_media", "test_pipeline", "test_config_and_burn",
+                   "test_longaudio", "test_api"):
+        text = (ROOT / "tests" / f"{module}.py").read_text()
+        assert "needs_ffmpeg" in text, \
+            f"{module} asks ffmpeg for something without saying what happens when it is gone"
+
+
 def test_the_ci_covers_both_kinds_of_change():
     """A workflow that only runs on PRs leaves a broken main branch behind, and one
     that only runs the python suite never notices the browser app."""

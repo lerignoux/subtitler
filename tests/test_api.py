@@ -6,6 +6,11 @@ from fastapi.testclient import TestClient
 import subtitler.api as api
 import subtitler.corrections as corr_mod
 from subtitler.pipeline import Result
+from tests.conftest import needs_ffmpeg
+
+# The API refuses a job when the ffmpeg toolchain is unusable, which is what it is paid
+# to do, so the suite describing a working API needs the toolchain to be there.
+pytestmark = needs_ffmpeg
 
 
 def fake_run(src, out_dir=None, **kwargs):

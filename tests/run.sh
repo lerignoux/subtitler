@@ -9,6 +9,12 @@ PY=.venv/bin/python3
 [ -x "$PY" ] || PY=python3
 RUFF=.venv/bin/ruff
 [ -x "$RUFF" ] || RUFF=ruff
+
+# the media, pipeline and API tests call ffmpeg for real: without it they skip, and the
+# suite says which is which rather than looking broken
+command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1 || \
+  echo "note: ffmpeg/ffprobe are not on PATH: the media, pipeline and API tests will skip"
+
 echo "== ruff =="
 "$RUFF" check subtitler tests tools
 

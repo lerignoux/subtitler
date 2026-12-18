@@ -4,6 +4,10 @@ from pathlib import Path
 import pytest
 
 from subtitler import media, transcribe
+from tests.conftest import needs_ffmpeg
+
+# the silence is found by ffmpeg decoding the audio, not by reading a table
+pytestmark = needs_ffmpeg
 
 
 def test_the_cut_goes_where_the_silence_is_not_where_the_clock_says(two_minutes_of_quiet_gaps):

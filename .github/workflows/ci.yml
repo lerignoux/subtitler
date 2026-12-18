@@ -55,6 +55,13 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      # The suite is not a mock: extract_audio finds the cut where the silence is by
+      # asking ffmpeg, and mux and burn are real calls. The image installs ffmpeg, so the
+      # runner does: a suite that skips the media half tests the code that is easiest to
+      # break. fonts-dejavu-core is what a burn draws letters from (the burn test looks
+      # for DejaVu or Liberation).
+      - name: install the tools the suite calls
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
       - run: pip install --upgrade pip uv
       # Can this dependency set be resolved at all? A torch/torchaudio pair that no
       # longer exists, or a transformers pin that went missing, says so here in seconds
@@ -68,6 +75,6 @@ jobs:
       # the linter: ruff ships in the [test] extra above, so CI and `tests/run.sh` ask the
       # same question of the same files
       - run: ruff check subtitler tests tools
-      # ffmpeg is not on a runner, and tests that would call it skip themselves
-      # (tests/conftest.py:needs_ffmpeg): the suite is about the code, not the toolchain
+      # the media tests are not skipped here the way they are on a machine without
+      # ffmpeg: the toolchain above is why 40-odd of them ran at all
       - run: python -m pytest tests -q
